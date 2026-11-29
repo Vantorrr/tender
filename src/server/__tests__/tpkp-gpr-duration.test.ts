@@ -4,6 +4,7 @@ import {
   createManualProcurement,
   createProcurementSchedule,
   makeOfficialCalculationAndSchedule,
+  recalculateGprSchedule,
   sendProcurementToCalculation,
   updateCalculation,
 } from "@/server/repo";
@@ -125,5 +126,59 @@ describe("p-tpkp GPR duration from estimate hours", () => {
     expect(kept.stages[0]?.crewSize).toBe(9);
     expect(kept.stages[0]?.formulaVolume).toBeCloseTo(3.5, 5);
     expect(kept.stages[0]?.durationDays).toBe(1);
+  });
+
+  it("recalculates an old GPR, keeps a typed crew and output, and does not touch the cost", () => {
+    const created = createManualProcurement("u-ruk", { title: "Старый график", region: "Ямал" });
+    sendProcurementToCalculation("u-ruk", created.id);
+    const draft = readAppData().calculations.find((item) => item.procurementId === created.id && item.kind === "resource_draft")!;
+    updateCalculation("u-ruk", draft.id, {
+      positions: [
+        { id: "w", code: "ФЕР-1", name: "Бурение скважин", unit: "м", quantity: 100, rate: 10, isWorkItem: true, sourceSectionName: "Раздел 1", sourceWorkName: "Бурение скважин" },
+        { id: "h", code: "ЗТ", name: "Затраты труда рабочих", unit: "чел.-ч", quantity: 220, rate: 0, resourceKind: "labor", sourceSectionName: "Раздел 1", sourceWorkName: "Бурение скважин" },
+      ],
+    });
+    createProcurementSchedule("u-ruk", created.id);
+    const schedule = readAppData().schedules.find((item) => item.procurementId === created.id)!;
+    const costBefore = readAppData().calculations.find((item) => item.id === draft.id)?.costSummary;
+    mutateAppData((data) => {
+      const stored = data.schedules.find((item) => item.id === schedule.id)!;
+      delete stored.scheduleLogic;
+      stored.stages[0] = {
+        ...stored.stages[0]!,
+        crewSize: 6,
+        crewSizeManual: true,
+        outputManual: true,
+        dailyOutput: 50,
+        resources: (stored.stages[0]!.resources ?? []).map((resource) => ({ ...resource, rate: 77 })),
+      };
+      return data;
+    });
+    recalculateGprSchedule("u-ruk", schedule.id);
+    const after = readAppData();
+    const next = after.schedules.find((item) => item.id === schedule.id)!;
+    expect(next.scheduleLogic).toBe("sections-fs-crew");
+    expect(next.stages[0]?.crewSize).toBe(6);
+    expect(next.stages[0]?.dailyOutput).toBe(50);
+    expect(next.stages[0]?.resources?.some((resource) => resource.rate === 77)).toBe(true);
+    expect(after.calculations.find((item) => item.id === draft.id)?.costSummary).toEqual(costBefore);
+    expect(Number(next.stages[next.stages.length - 1]?.end.slice(0, 4))).toBeLessThan(2030);
+
+    const empty = createManualProcurement("u-ruk", { title: "Только связь", region: "Ямал" });
+    sendProcurementToCalculation("u-ruk", empty.id);
+    createProcurementSchedule("u-ruk", empty.id);
+    const bare = readAppData().schedules.find((item) => item.procurementId === empty.id)!;
+    mutateAppData((data) => {
+      const stored = data.schedules.find((item) => item.id === bare.id)!;
+      delete stored.scheduleLogic;
+      stored.stages = stored.stages.map((stage) => ({ ...stage, start: "2026-11-26", end: "2026-11-26" }));
+      return data;
+    });
+    recalculateGprSchedule("u-ruk", bare.id);
+    const moved = readAppData().schedules.find((item) => item.id === bare.id)!;
+    const prep = moved.stages.find((stage) => stage.name.startsWith("Подготовка"))!;
+    const work = moved.stages.find((stage) => stage.name.startsWith("Основные"))!;
+    expect(work.dependsOn).toBe(prep.id);
+    expect(work.start > prep.end).toBe(true);
   });
 });

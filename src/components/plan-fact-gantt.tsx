@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import { DateInputRu } from "@/components/date-input-ru";
 import { Button } from "@/components/ui/button";
+import { ganttMark, type GanttMark } from "@/lib/commercial-packages";
 import { diffDays } from "@/lib/cost-engine";
 import { visibleDayBounds } from "@/lib/gantt-range";
 import { formatDate, formatDateRangeShort, formatMoney, formatNumber } from "@/lib/format";
@@ -12,6 +13,19 @@ import { gprStageLabel } from "@/lib/gpr-stage-label";
 import { entryDisplayFact } from "@/lib/plan-fact-agg";
 import { gprCoveredDays } from "@/lib/plan-from-gpr";
 import type { DailyFact, GprStage, PlanFactEntry } from "@/lib/types";
+
+function ganttBarStyle(mark: GanttMark): { backgroundColor?: string; backgroundImage?: string; color?: string } {
+  if (mark === "needs-crew") {
+    return { backgroundColor: "#fff1f2", backgroundImage: "repeating-linear-gradient(135deg, #e11d48 0 5px, #fff1f2 5px 10px)", color: "#9f1239" };
+  }
+  if (mark === "estimate") {
+    return { backgroundColor: "#f0f9ff", backgroundImage: "repeating-linear-gradient(135deg, #0284c7 0 5px, #f0f9ff 5px 10px)", color: "#0c4a6e" };
+  }
+  if (mark === "no-norm") {
+    return { backgroundColor: "#fff7ed", backgroundImage: "repeating-linear-gradient(135deg, #b45309 0 5px, #fff7ed 5px 10px)", color: "#9a3412" };
+  }
+  return {};
+}
 
 const GANTT_FILTER_EVENT = "tma361:gantt-filter-change";
 const ganttFilterFallback = new Map<string, string>();
@@ -453,6 +467,9 @@ export function PlanFactGantt({
       <div className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tk-line)] bg-stone-50 px-3 py-2 text-xs text-[var(--tk-muted)] ${timelineOnly ? "hidden" : ""}`}>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span className="inline-flex items-center gap-1.5"><i className="h-3 w-5 rounded-full bg-stone-300" /> План</span>
+          <span className="inline-flex items-center gap-1.5" data-testid="gantt-legend-no-norm"><i className="h-3 w-5 rounded-sm border border-amber-800" style={{ backgroundColor: "#fff7ed", backgroundImage: "repeating-linear-gradient(135deg, #b45309 0 4px, #fff7ed 4px 8px)" }} /> нет нормы</span>
+          <span className="inline-flex items-center gap-1.5" data-testid="gantt-legend-needs-crew"><i className="h-3 w-5 rounded-sm border border-rose-800" style={{ backgroundColor: "#fff1f2", backgroundImage: "repeating-linear-gradient(135deg, #e11d48 0 4px, #fff1f2 4px 8px)" }} /> Нужна бригада</span>
+          <span className="inline-flex items-center gap-1.5" data-testid="gantt-legend-estimate"><i className="h-3 w-5 rounded-sm border border-sky-800" style={{ backgroundColor: "#f0f9ff", backgroundImage: "repeating-linear-gradient(135deg, #0284c7 0 4px, #f0f9ff 4px 8px)" }} /> Оценка без источника</span>
           <span className="inline-flex items-center gap-1.5"><i className="h-3 w-5 rounded-full bg-[var(--tk-brand)]" /> Факт по объёму</span>
           <span className="inline-flex items-center gap-1.5"><i className="h-4 w-0.5 bg-rose-600" /> Сегодня</span>
           <span>Выходные подсвечены</span>
@@ -653,23 +670,11 @@ export function PlanFactGantt({
                       <div className="pointer-events-none absolute inset-y-0 z-[5] w-0.5 bg-rose-500" style={{ left: todayOffset * dayWidth }} title={`Сегодня ${formatDate(today)}`} data-testid="gantt-today-marker" />
                     ) : null}
                     <div
-                      className={`absolute top-5 z-[6] flex h-7 items-center overflow-hidden rounded-full shadow-sm ring-1 ${
-                        stage.durationBasis === "unconfirmed"
-                          ? "bg-amber-200 text-amber-950 ring-amber-700/40"
-                          : stage.benchmarkSource?.startsWith("Оценка без источника")
-                            ? "bg-sky-200 text-sky-950 ring-sky-700/40"
-                            : "bg-stone-300 ring-stone-400/50"
-                      } ${isSaving ? "opacity-50" : ""}`}
-                      style={{
-                        left,
-                        width,
-                        backgroundImage: stage.durationBasis === "unconfirmed"
-                          ? "repeating-linear-gradient(135deg, transparent, transparent 4px, rgba(120,53,15,0.28) 4px, rgba(120,53,15,0.28) 6px)"
-                          : undefined,
-                      }}
+                      className={`absolute top-5 z-[6] flex h-7 items-center overflow-hidden rounded-full shadow-sm ring-2 ${isSaving ? "opacity-50" : ""} ${ganttMark(stage) === "none" ? "bg-stone-300 ring-stone-400/50" : "ring-current"}`}
+                      style={{ left, width, ...ganttBarStyle(ganttMark(stage)) }}
                       title={barTitle}
                       data-testid={`gantt-plan-bar-${stage.id}`}
-                      data-gantt-mark={stage.durationBasis === "unconfirmed" ? "нет нормы" : stage.benchmarkSource?.startsWith("Оценка без источника") ? "оценка без источника" : undefined}
+                      data-gantt-mark={ganttMark(stage) === "none" ? undefined : ganttMark(stage)}
                     >
                       <div
                         className="absolute inset-y-0 left-0 right-2 cursor-grab rounded-l-full focus-visible:outline-none active:cursor-grabbing"
@@ -690,10 +695,10 @@ export function PlanFactGantt({
                         }}
                         data-testid={`gantt-move-handle-${stage.id}`}
                       />
-                      {stage.durationBasis === "unconfirmed" ? (
-                        <span className="pointer-events-none absolute left-2 text-[10px] font-semibold">нет нормы</span>
-                      ) : stage.benchmarkSource?.startsWith("Оценка без источника") ? (
-                        <span className="pointer-events-none absolute left-2 truncate pr-4 text-[10px] font-semibold">оценка без источника</span>
+                      {ganttMark(stage) !== "none" ? (
+                        <span className="pointer-events-none absolute left-2 z-[2] truncate pr-3 text-[10px] font-bold text-stone-950">
+                          {ganttMark(stage) === "needs-crew" ? "Нужна бригада" : ganttMark(stage) === "estimate" ? "Оценка без источника" : "нет нормы"}
+                        </span>
                       ) : null}
                       <button
                         type="button"

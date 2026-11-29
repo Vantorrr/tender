@@ -787,12 +787,27 @@ export function placeStagePhases(
   return spots;
 }
 
+export type GanttMark = "none" | "no-norm" | "needs-crew" | "estimate";
+
+/** Why a Gantt bar is hatched. Text in the note counts even on a schedule saved before durationBasis. */
+export function ganttMark(stage: {
+  durationBasis?: string | null;
+  durationNote?: string | null;
+  benchmarkSource?: string | null;
+}): GanttMark {
+  const note = stage.durationNote ?? "";
+  const source = stage.benchmarkSource ?? "";
+  if (note.includes("Нужна бригада")) return "needs-crew";
+  if (source.startsWith("Оценка без источника")) return "estimate";
+  if (stage.durationBasis === "unconfirmed" || /нет нормы|нет выработки|Нет нормы/iu.test(note)) return "no-norm";
+  return "none";
+}
+
 /**
  * Re-place stages after a duration changed (volume edit, shift or mechanism lever).
- * Dates follow the stored predecessor, relation and lag, never the array order,
- * so stages of one phase keep starting together and FS links stay true.
- * A stage without a predecessor in the list keeps its own start.
- * Only stages with a duration basis move; the others stay as they are.
+ * Dates follow the stored predecessor, relation and lag, never the array order.
+ * A stage with an FS link moves even when it has no estimate rows and no duration basis.
+ * A stage with neither a basis nor a predecessor keeps its own dates.
  */
 export function repositionByDependencies<T extends {
   id: string;
@@ -811,17 +826,20 @@ export function repositionByDependencies<T extends {
   const place = (stage: T): { start: string; end: string } => {
     const done = placed.get(stage.id);
     if (done) return done;
-    if (!stage.durationBasis || visiting.has(stage.id)) {
+    const linked = Boolean(stage.dependsOn && byId.has(stage.dependsOn));
+    if ((!stage.durationBasis && !linked) || visiting.has(stage.id)) {
       return { start: stage.start, end: stage.end };
     }
     visiting.add(stage.id);
     const parent = stage.dependsOn ? byId.get(stage.dependsOn) : undefined;
-    const days = stage.durationDays != null && stage.durationDays > 0 ? Math.max(1, Math.ceil(stage.durationDays - 1e-9)) : 0;
+    const storedDays = stage.durationBasis
+      ? (stage.durationDays != null && stage.durationDays > 0 ? Math.max(1, Math.ceil(stage.durationDays - 1e-9)) : 0)
+      : Math.max(1, inclusiveCalendarDays(stage.start, stage.end));
     let wanted = stage.start;
     if (parent) {
       const spot = place(parent);
       const lag = Number.isFinite(stage.lagDays) ? Math.trunc(stage.lagDays ?? 0) : 0;
-      const length = Math.max(1, days);
+      const length = storedDays;
       switch (stage.dependencyType ?? "FS") {
         case "SS": wanted = addDays(spot.start, lag); break;
         case "FF": wanted = addDays(addDays(spot.end, lag), -(length - 1)); break;
@@ -830,7 +848,7 @@ export function repositionByDependencies<T extends {
       }
     }
     const start = placeByDuration(wanted, weekendDays, [null])[0]?.start ?? wanted;
-    const end = days > 0 ? endAfterWorkingDays(start, days, weekendDays) : start;
+    const end = storedDays > 0 ? endAfterWorkingDays(start, storedDays, weekendDays) : start;
     visiting.delete(stage.id);
     const spot = { start, end };
     placed.set(stage.id, spot);
@@ -838,7 +856,7 @@ export function repositionByDependencies<T extends {
   };
 
   return stages.map((stage) => {
-    if (!stage.durationBasis) return stage;
+    if (!stage.durationBasis && !(stage.dependsOn && byId.has(stage.dependsOn))) return stage;
     const spot = place(stage);
     return spot.start === stage.start && spot.end === stage.end ? stage : { ...stage, start: spot.start, end: spot.end };
   });
