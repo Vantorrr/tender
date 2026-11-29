@@ -48,8 +48,14 @@ describe("p-tpkp GPR duration from estimate hours", () => {
     const piles = stages.filter((stage) => /установка свай|оголовков свай/iu.test(stage.sectionName ?? ""));
     expect(piles.length).toBeGreaterThan(0);
     expect(piles.every((stage) => (stage.durationDays ?? 0) >= 1)).toBe(true);
-    expect(new Set(piles.map((stage) => stage.start)).size).toBe(1);
+    // Piles go after drilling. Installation works start together; pile heads and caps
+    // (welding, монтаж заглушек) follow installation by an FS link, not before it.
     expect(piles.every((stage) => stage.start > (firstBore?.end ?? stage.start))).toBe(true);
+    const installation = piles.filter((stage) => /установка свай/iu.test(stage.sectionName ?? "") && !/монтаж/iu.test(stage.name));
+    expect(installation.length).toBeGreaterThan(0);
+    expect(new Set(installation.map((stage) => stage.start)).size).toBe(1);
+    const installStart = installation[0]!.start;
+    expect(piles.every((stage) => stage.start >= installStart)).toBe(true);
 
     const starts = new Set(withDuration.map((stage) => `${stage.start}..${stage.end}`));
     expect(starts.size).toBeGreaterThan(1);

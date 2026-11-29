@@ -117,4 +117,45 @@ describe("GPR from different kinds of estimates", () => {
     expect(constructionPhaseInfo("Прочие работы", "")).toEqual({ phase: 3, source: "default" });
     expect(constructionPhaseInfo("Демонтаж старых опор").phase).toBe(0);
   });
+
+  it("piles: pile works go after drilling, whatever case the word «свая» is in", () => {
+    // The hole is mentioned, but the work is grouting a pile, not drilling.
+    expect(constructionPhaseInfo("Заполнение раствором пустот между стенкой скважины и телом сваи").phase).toBe(3);
+    expect(constructionPhaseInfo("Погружение сваи в лидерную скважину").phase).toBe(3);
+    expect(constructionPhaseInfo("Устройство буронабивных свай").phase).toBe(3);
+    // Drilling stays drilling, even when it names what the hole is for.
+    expect(constructionPhaseInfo("Бурение скважин под сваи").phase).toBe(1);
+    expect(constructionPhaseInfo("Бурение лидерных скважин").phase).toBe(1);
+    // «сварка» is not «свая».
+    expect(constructionPhaseInfo("Сварка стыков").phase).toBe(4);
+  });
+
+  it("conditions after the colon do not decide the work phase", () => {
+    // «при шнековом бурении» is a condition; the section «Установка свай» decides.
+    expect(constructionPhaseInfo(
+      "Свободный спуск или подъем обсадных труб в трубах большего диаметра: при шнековом бурении",
+      "Установка свай СП-1",
+    )).toEqual({ phase: 3, source: "section" });
+    // «с земли» is a condition; the work is a монтаж.
+    expect(constructionPhaseInfo("Монтаж металлических конструкций: с земли").phase).toBe(4);
+    // Without a section the conditions are still used rather than the default.
+    expect(constructionPhaseInfo("Спуск обсадных труб: при шнековом бурении")).toEqual({ phase: 1, source: "name" });
+  });
+
+  it("pile package: drilling, then pile installation, then pile heads", () => {
+    const stages = stagesOf([
+      line("1", "Бурение скважин под опоры", "Бурение скважин диаметром 350 мм вращательным способом", "м", 240),
+      line("2", "Установка свай СП-1", "Заполнение раствором пустот между стенкой скважины и телом сваи", "м3", 4),
+      line("3", "Установка свай СП-1", "Свободный спуск обсадных труб в трубах большего диаметра: при шнековом бурении", "м", 240),
+      line("4", "Приведение оголовков свай", "Сварка обсадных труб наружным диаметром: до 219 мм", "шт", 40),
+    ]);
+    const drilling = byName(stages, "Бурение скважин");
+    const grout = byName(stages, "Заполнение раствором");
+    const casing = byName(stages, "Свободный спуск");
+    const heads = byName(stages, "Сварка обсадных");
+    expect(grout.start > drilling.end).toBe(true);
+    expect(casing.start).toBe(grout.start);
+    expect(heads.start > grout.start).toBe(true);
+    expectHonestPlan(stages);
+  });
 });

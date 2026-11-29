@@ -635,8 +635,12 @@ const PHASE_RULES: Array<{ phase: number; test: RegExp }> = [
   { phase: 4, test: /заземл/iu },
   { phase: 3, test: /кабел|лоток|трубопровод/iu },
   { phase: 2, test: /щебен|пес(?:ок|к)|песч|геомат|геореш|основан|подушк|подсып|подстилающ|выравнивающ/iu },
-  { phase: 3, test: /фундамент|свай/iu },
-  { phase: 1, test: /(?<![а-яё])земл|транше|котлован|(?<![а-яё])бурен|скважин/iu },
+  // Drilling itself stays phase 1 even when it names what the hole is for («бурение скважин под сваи»).
+  { phase: 1, test: /(?<![а-яё])бурен/iu },
+  // Every case form of «свая» («сваи», «сваю», «сваей»), not only «свай»: a pile work that
+  // mentions the hole («пустот между стенкой скважины и телом сваи») is pile work, not drilling.
+  { phase: 3, test: /фундамент|(?<![а-яё])сва[ийяеюё]/iu },
+  { phase: 1, test: /(?<![а-яё])земл|транше|котлован|скважин/iu },
   { phase: 4, test: /(?<![а-яё])электро|обвяз|(?<![а-яё])монтаж/iu },
   { phase: 5, test: /испытан|благоустр|сдача|покраск/iu },
   // Added after the original rules, so a name that matched before keeps its phase.
@@ -660,12 +664,21 @@ export const PHASE_DEFAULT_NOTE =
  * Technological phase. The work name decides first; the section only helps when
  * the name says nothing, so «Подготовительные работы» cannot pull a монтаж into phase 0.
  * Among rules, the first listed wins, so «кабель в траншее» stays a cable route.
+ *
+ * In an estimate name the work comes before the first colon; after it come the conditions
+ * («…обсадных труб: при шнековом бурении», «…конструкций: с земли»). The conditions do not
+ * name the work, so they are checked only after the section.
  */
 export function constructionPhaseInfo(name: string, section = ""): ConstructionPhaseInfo {
-  const byName = PHASE_RULES.find((rule) => rule.test.test(name));
-  if (byName) return { phase: byName.phase, source: "name" };
-  const bySection = section ? PHASE_RULES.find((rule) => rule.test.test(section)) : undefined;
+  const match = (text: string) => PHASE_RULES.find((rule) => rule.test.test(text));
+  const colon = name.indexOf(":");
+  const head = colon > 0 ? name.slice(0, colon) : name;
+  const byHead = match(head);
+  if (byHead) return { phase: byHead.phase, source: "name" };
+  const bySection = section ? match(section) : undefined;
   if (bySection) return { phase: bySection.phase, source: "section" };
+  const byConditions = colon > 0 ? match(name) : undefined;
+  if (byConditions) return { phase: byConditions.phase, source: "name" };
   return { phase: 3, source: "default" };
 }
 
