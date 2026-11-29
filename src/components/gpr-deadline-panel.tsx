@@ -65,7 +65,11 @@ export function GprDeadlinePanel({
                 <td className="py-1 pr-2 align-top">{stage.durationDays != null && stage.durationDays > 0 ? `${trimDays(stage.durationDays)} сут.` : "не по выработке"}</td>
                 <td className="py-1 pr-2 align-top">{stage.gesnHoursHint != null ? trimDays(stage.gesnHoursHint) : "—"}</td>
                 <td className="py-1 align-top">
-                  {stage.benchmarkSource ?? "—"}
+                  {stage.benchmarkSource ?? (stage.durationNote ? null : "—")}
+                  {stage.durationNote ? (
+                    <div className={stage.durationDays ? "text-[var(--tk-muted)]" : "text-amber-700"}>{stage.durationNote}</div>
+                  ) : null}
+                  {stage.phaseNote ? <div className="text-amber-700">{stage.phaseNote}</div> : null}
                   {stage.benchmarkCrew?.length ? (
                     <div className="text-[var(--tk-muted)]">
                       {stage.benchmarkCrew.map((line) => `${line.role.trim()} ${line.count}`).join(", ")}

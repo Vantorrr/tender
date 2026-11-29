@@ -707,6 +707,10 @@ export interface GprStage {
   gesnHoursHint?: number | null;
   benchmarkSource?: string | null;
   benchmarkCrew?: Array<{ role: string; count: number; kind: "labor" | "equipment" }>;
+  /** Why the length is what it is, or why none was assigned (no output norm, units differ). */
+  durationNote?: string | null;
+  /** Why the stage sits in its phase when the name did not say (needs a human check). */
+  phaseNote?: string | null;
 }
 
 export interface WorkCalendar {

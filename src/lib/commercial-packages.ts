@@ -243,7 +243,7 @@ function heuristicDaily(name: string, unit: string | null): { perDay: number; no
     { test: /заземл/u, perDay: 6, normUnit: "шт" },
     { test: /кабел/u, perDay: 60, normUnit: "м" },
     { test: /фундамент/u, perDay: 8, normUnit: "м3" },
-    { test: /щебен|песок|песчан|геомат|геореш/u, perDay: area ? 300 : 120, normUnit: area ? "м2" : "м3" },
+    { test: /щебен|пес(?:ок|к)|песчан|геомат|геореш/u, perDay: area ? 300 : 120, normUnit: area ? "м2" : "м3" },
     { test: /бурен|скважин/u, perDay: 24, normUnit: "м" },
     { test: /(?<![а-яё])земл|транше|котлован|разработк\p{L}*\s+грунт/u, perDay: 180, normUnit: "м3" },
   ];
@@ -254,7 +254,7 @@ function heuristicCrew(name: string): BenchmarkCrewLine[] {
   const text = foldNormSearch(name);
   if (/заземл|кабел/u.test(text)) return [{ role: "Электромонтажники", count: 4, kind: "labor" }];
   if (/бурен|скважин/u.test(text)) return DRILLING_CREW;
-  if (/(?<![а-яё])земл|транше|котлован|щебен|песок|геомат/u.test(text)) {
+  if (/(?<![а-яё])земл|транше|котлован|щебен|пес(?:ок|к)|геомат/u.test(text)) {
     return [
       { role: "Машинист экскаватора", count: 2, kind: "labor" },
       { role: "Экскаватор", count: 1, kind: "equipment" },
@@ -634,22 +634,50 @@ const PHASE_RULES: Array<{ phase: number; test: RegExp }> = [
   { phase: 0, test: /подготов|геодез|мобилиз|разбивк/iu },
   { phase: 4, test: /заземл/iu },
   { phase: 3, test: /кабел|лоток|трубопровод/iu },
-  { phase: 2, test: /щебен|песок|песч|геомат|геореш|основан|подушк|подсып/iu },
+  { phase: 2, test: /щебен|пес(?:ок|к)|песч|геомат|геореш|основан|подушк|подсып|подстилающ|выравнивающ/iu },
   { phase: 3, test: /фундамент|свай/iu },
   { phase: 1, test: /(?<![а-яё])земл|транше|котлован|(?<![а-яё])бурен|скважин/iu },
   { phase: 4, test: /(?<![а-яё])электро|обвяз|(?<![а-яё])монтаж/iu },
   { phase: 5, test: /испытан|благоустр|сдача|покраск/iu },
+  // Added after the original rules, so a name that matched before keeps its phase.
+  { phase: 0, test: /расчистк|вырубк|демонтаж|разборк|(?<![а-яё])снос(?![а-яё])/iu },
+  { phase: 1, test: /выемк|насып|планировк|корыт|водопонижен/iu },
+  { phase: 3, test: /бетон|армирован|арматур|опалубк|ростверк|монолит/iu },
+  { phase: 4, test: /металлоконструкц|каркас|ферм[аыуе](?![\p{L}])|балк|колонн|сварк|изоляци|асфальт|покрыти|дорожн\p{L}*\s+одежд/iu },
+  { phase: 5, test: /опрессовк|продувк|пусконалад|антикоррозион|огнезащит|рекультивац|уборк/iu },
 ];
 
-/** Technological phase. A more specific word wins, so «кабель в траншее» stays a cable route. */
+export interface ConstructionPhaseInfo {
+  phase: number;
+  /** name — the work name decided; section — only the section did; default — nothing matched. */
+  source: "name" | "section" | "default";
+}
+
+export const PHASE_DEFAULT_NOTE =
+  "Порядок работ не определён по названию: этап поставлен в основную фазу. Проверьте связи на графике.";
+
+/**
+ * Technological phase. The work name decides first; the section only helps when
+ * the name says nothing, so «Подготовительные работы» cannot pull a монтаж into phase 0.
+ * Among rules, the first listed wins, so «кабель в траншее» stays a cable route.
+ */
+export function constructionPhaseInfo(name: string, section = ""): ConstructionPhaseInfo {
+  const byName = PHASE_RULES.find((rule) => rule.test.test(name));
+  if (byName) return { phase: byName.phase, source: "name" };
+  const bySection = section ? PHASE_RULES.find((rule) => rule.test.test(section)) : undefined;
+  if (bySection) return { phase: bySection.phase, source: "section" };
+  return { phase: 3, source: "default" };
+}
+
 export function constructionPhase(name: string, section = ""): number {
-  const text = `${section} ${name}`;
-  return PHASE_RULES.find((rule) => rule.test.test(text))?.phase ?? 3;
+  return constructionPhaseInfo(name, section).phase;
 }
 
 /**
  * Stages of one phase start together. The next phase starts the day after
- * the longest predecessor. A stage without duration does not push the phase.
+ * the longest predecessor. A stage without a duration inside a phase does not push it;
+ * a phase where no stage has a duration holds one marker day, so the order and the
+ * links survive and the stages do not all start on one date.
  */
 export function placeStagePhases(
   anchor: string,
@@ -683,6 +711,13 @@ export function placeStagePhases(
       } else {
         spots[index] = { start: cursor, end: cursor, dependsOn: previousIndex };
       }
+    }
+    if (!moved && indexes.length > 0) {
+      // No stage of this phase has a duration. It still takes its place in the order:
+      // one marker day, linked to the previous phase. The length stays «не назначена».
+      driver = indexes[0];
+      phaseEnd = cursor;
+      moved = true;
     }
     if (moved) {
       cursor = alignToWorkday(addDays(phaseEnd, 1), weekendDays);

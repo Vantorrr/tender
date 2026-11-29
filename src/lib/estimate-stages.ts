@@ -1,6 +1,7 @@
 import {
   gesnHoursHint,
-  constructionPhase,
+  constructionPhaseInfo,
+  PHASE_DEFAULT_NOTE,
   placeStagePhases,
   planCommercialStage,
   type ShiftOutputCandidate,
@@ -24,6 +25,9 @@ export interface CommercialStageOptions {
  * One stage per estimate section and work.
  * Identical materials merge only inside that pair, so a row from another section stays put.
  */
+export const DURATION_NO_NORM_NOTE =
+  "Нет нормы выработки и нормативных часов для этой работы. Длительность не назначена: задайте срок вручную или загрузите нормы.";
+
 export const GPR_DATES_MISSING = "Срок не указан в документах — проставьте даты на графике";
 
 function ruOrIsoDate(value: string): string | null {
@@ -253,11 +257,15 @@ export function buildStagesFromEstimatePositions(
       ...(plan.gesnHoursHint != null ? { gesnHoursHint: plan.gesnHoursHint } : {}),
       ...(plan.benchmarkSource ? { benchmarkSource: plan.benchmarkSource } : {}),
       ...(plan.benchmarkCrew.length ? { benchmarkCrew: plan.benchmarkCrew } : {}),
+      ...(plan.note || plan.durationBasis === "unconfirmed"
+        ? { durationNote: plan.note ?? DURATION_NO_NORM_NOTE }
+        : {}),
       resources: resourcesMerged,
     };
   });
-  const placed = placeStagePhases(anchor, weekendDays, drafted.map((stage) => ({
-    phase: constructionPhase(stage.name, stage.sectionName ?? ""),
+  const phases = drafted.map((stage) => constructionPhaseInfo(stage.name, stage.sectionName ?? ""));
+  const placed = placeStagePhases(anchor, weekendDays, drafted.map((stage, index) => ({
+    phase: phases[index].phase,
     durationDays: stage.durationDays ?? null,
   })));
   return drafted.map((stage, index) => {
@@ -265,6 +273,7 @@ export function buildStagesFromEstimatePositions(
     const predecessor = spot?.dependsOn;
     return {
       ...stage,
+      ...(phases[index].source === "default" ? { phaseNote: PHASE_DEFAULT_NOTE } : {}),
       start: spot?.start ?? anchor,
       end: spot?.end ?? anchor,
       ...(predecessor != null ? { dependsOn: drafted[predecessor]?.id, dependencyType: "FS" as const } : {}),

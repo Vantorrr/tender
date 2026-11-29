@@ -434,8 +434,10 @@ describe("commercial package duration", () => {
       { phase: 2, durationDays: null },
       { phase: 3, durationDays: 5 },
     ]);
-    expect(idle[2]?.start).toBe("2026-12-11");
-    expect(idle[2]?.dependsOn).toBe(0);
+    // A phase with no duration holds one marker day: the order and the links survive.
+    expect(idle[1]?.start).toBe("2026-12-11");
+    expect(idle[2]?.start).toBe("2026-12-12");
+    expect(idle[2]?.dependsOn).toBe(1);
     expect(idle[1]?.dependsOn).toBe(0);
   });
 });
