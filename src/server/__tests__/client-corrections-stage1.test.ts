@@ -756,7 +756,7 @@ describe("client corrections stage 1", () => {
     expect(good.files[0]?.name).toBe("smeta.txt");
 
     const bad = extractArchiveSafely("bad.zip", zipDeflateTraversal(), dir);
-    expect(bad.errors.some((e) => /traversal|rejected/i.test(e))).toBe(true);
+    expect(bad.errors.some((e) => /выходом из каталога|отклон/i.test(e))).toBe(true);
 
     const unsupported = extractArchiveSafely(
       "x.rar",

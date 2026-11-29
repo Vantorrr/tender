@@ -12,7 +12,7 @@ import { parseGrandBuffer } from "@/server/grand-smeta";
 import { diffDays } from "@/lib/cost-engine";
 import { buildProjectAnalytics } from "@/lib/project-analytics";
 import { documentSetHash } from "@/server/document-set-hash";
-import { createManualProcurement, createProcurementSchedule, generateProcurementMaterialManifest, recalcCalculation, recomputeCalculationCost, refreshProcurementAnalytics, sendProcurementToCalculation, updateCalculation } from "@/server/repo";
+import { createManualProcurement, createProcurementSchedule, generateProcurementMaterialManifest, makeOfficialCalculationAndSchedule, recalcCalculation, recomputeCalculationCost, refreshProcurementAnalytics, sendProcurementToCalculation, updateCalculation } from "@/server/repo";
 import { saveUpload } from "@/server/uploads";
 import { acceptVolumeDraft, draftVolumeSheet } from "@/server/volume-sheet";
 import "./setup";
@@ -356,6 +356,15 @@ describe("wave 4 pricing, volumes and return quantities", () => {
     expect(unpricedBase).toBeGreaterThan(0);
   });
 
+  it("refuses «Сделать расчёт с ГПР» before writing a customer original when GPR is closed", () => {
+    const created = createManualProcurement("u-tender", { title: "Без права ГПР", region: "Ямал" });
+    expect(() => makeOfficialCalculationAndSchedule("u-tender", created.id)).toThrow(/Недостаточно прав для раздела «gpr»/);
+    const after = readAppData();
+    const card = after.procurements.find((item) => item.id === created.id)!;
+    expect(card.originalCalculationId).toBeUndefined();
+    expect(after.calculations.some((item) => item.procurementId === created.id && item.kind === "customer_original")).toBe(false);
+  });
+
   it("keeps a contract duration as a deadline and does not slice it across estimate rows", async () => {
     const created = createManualProcurement("u-ruk", { title: "Срок договором", region: "Ямал" });
     sendProcurementToCalculation("u-ruk", created.id);
@@ -395,8 +404,11 @@ describe("wave 4 pricing, volumes and return quantities", () => {
     expect(schedule.deadline?.start).toBe(today);
     expect(diffDays(schedule.deadline!.start, schedule.deadline!.end) + 1).toBe(90);
     expect(stages[0]?.start).toBe(today);
-    expect(stages.every((stage) => stage.start === today && stage.end === today)).toBe(true);
+    expect(stages[0]?.end).toBe(today);
     expect(stages[0]?.durationBasis).toBe("unconfirmed");
+    expect(stages[1]?.dependencyType).toBe("FS");
+    expect(stages[1]?.start > stages[0]!.end).toBe(true);
+    expect(stages.every((stage) => stage.durationBasis === "unconfirmed")).toBe(true);
   });
 
   it("renders the analytical note as a verdict and five blocks", () => {
@@ -487,8 +499,10 @@ describe("wave 4 pricing, volumes and return quantities", () => {
     const stages = schedule.stages;
     const today = new Date().toISOString().slice(0, 10);
     expect(stages[0]?.start).toBe(today);
+    expect(stages[0]?.end).toBe(today);
     expect(diffDays(schedule.deadline!.start, schedule.deadline!.end) + 1).toBe(90);
-    expect(diffDays(stages[0]!.start, stages[stages.length - 1]!.end) + 1).toBe(1);
+    expect(stages[1]?.dependencyType).toBe("FS");
+    expect(diffDays(stages[0]!.start, stages[stages.length - 1]!.end) + 1).toBeGreaterThan(1);
   });
 
   it("merges return lines of the same material and unit into one supply", () => {

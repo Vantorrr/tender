@@ -243,7 +243,7 @@ function heuristicDaily(name: string, unit: string | null): { perDay: number; no
     { test: /заземл/u, perDay: 6, normUnit: "шт" },
     { test: /кабел/u, perDay: 60, normUnit: "м" },
     { test: /фундамент/u, perDay: 8, normUnit: "м3" },
-    { test: /щебен|песок|песчан|геомат|геореш/u, perDay: area ? 300 : 120, normUnit: area ? "м2" : "м3" },
+    { test: /щебен|пес(?:ок|к)|песчан|геомат|геореш/u, perDay: area ? 300 : 120, normUnit: area ? "м2" : "м3" },
     { test: /бурен|скважин/u, perDay: 24, normUnit: "м" },
     { test: /(?<![а-яё])земл|транше|котлован|разработк\p{L}*\s+грунт/u, perDay: 180, normUnit: "м3" },
   ];
@@ -254,7 +254,7 @@ function heuristicCrew(name: string): BenchmarkCrewLine[] {
   const text = foldNormSearch(name);
   if (/заземл|кабел/u.test(text)) return [{ role: "Электромонтажники", count: 4, kind: "labor" }];
   if (/бурен|скважин/u.test(text)) return DRILLING_CREW;
-  if (/(?<![а-яё])земл|транше|котлован|щебен|песок|геомат/u.test(text)) {
+  if (/(?<![а-яё])земл|транше|котлован|щебен|пес(?:ок|к)|геомат/u.test(text)) {
     return [
       { role: "Машинист экскаватора", count: 2, kind: "labor" },
       { role: "Экскаватор", count: 1, kind: "equipment" },
@@ -289,11 +289,18 @@ function planFromWorkHeuristic(input: {
     statedShifts: 1,
     mechanismCount: 1,
     durationShifts: shifts,
-    benchmarkSource: `Ориентир типовой работы: ${rule.perDay} ${rule.normUnit}/день при смене 11 ч × ${shifts}. Это не цена и не нарезка срока ТЗ.`,
+    benchmarkSource: `Оценка без источника: ${rule.perDay} ${rule.normUnit}/день. Это не норма справочника и не нарезка срока ТЗ. Значение можно изменить.`,
     benchmarkCrew: heuristicCrew(input.workName),
     gesnHoursHint: input.gesnHoursHint,
     note: "Суточный ориентир уже включает число смен и повторно на календарь не умножается.",
   };
+}
+
+/** Working crew is the largest named labor role, not the sum of every support trade. */
+export function laborCrewSize(crew: BenchmarkCrewLine[]): number | null {
+  const counts = crew.filter((line) => line.kind === "labor" && line.count > 0).map((line) => line.count);
+  if (!counts.length) return null;
+  return Math.max(...counts);
 }
 
 function planFromNormHours(input: {
@@ -302,12 +309,31 @@ function planFromNormHours(input: {
   shifts: number;
   gesnHoursHint: number | null;
   crew: BenchmarkCrewLine[];
+  crewSize?: number | null;
 }): CommercialStagePlan | null {
   const hours = input.hours ?? 0;
   const shiftHours = input.hoursPerShift;
   const shifts = input.shifts;
   if (!(hours > 0) || !(shiftHours > 0) || !(shifts > 0)) return null;
-  const raw = hours / (shiftHours * shifts);
+  const crewSize = input.crewSize != null && input.crewSize > 0 ? input.crewSize : laborCrewSize(input.crew);
+  if (!crewSize) {
+    return {
+      durationBasis: "unconfirmed",
+      durationDays: null,
+      formulaVolume: hours,
+      outputPerShift11h: shiftHours,
+      dailyOutput: null,
+      statedLinks: null,
+      statedShifts: null,
+      mechanismCount: null,
+      durationShifts: shifts,
+      benchmarkSource: GPR_NORM_HOURS_SOURCE,
+      benchmarkCrew: input.crew,
+      gesnHoursHint: input.gesnHoursHint,
+      note: "Нужна бригада: в смете есть чел.-ч, но численность не задана в ТЗ, справочнике или на этапе. Длительность не назначается наугад.",
+    };
+  }
+  const raw = hours / (crewSize * shiftHours * shifts);
   if (!(raw > 0) || !Number.isFinite(raw)) return null;
   const durationDays = raw < 1 ? 1 : raw;
   return {
@@ -318,14 +344,14 @@ function planFromNormHours(input: {
     dailyOutput: null,
     statedLinks: 1,
     statedShifts: 1,
-    mechanismCount: 1,
+    mechanismCount: crewSize,
     durationShifts: shifts,
     benchmarkSource: GPR_NORM_HOURS_SOURCE,
     benchmarkCrew: input.crew,
     gesnHoursHint: input.gesnHoursHint,
     note: raw < 1
-      ? "Нормативных часов меньше одной смены на звено. Этап поставлен на 1 день. Срок ТЗ по строкам сметы не делится."
-      : "Длительность = нормативные часы сметы / (часы смены × число смен). Срок ТЗ по строкам сметы не делится.",
+      ? `Нормативных часов меньше одной смены на бригаду из ${crewSize} чел. Этап поставлен на 1 день. Срок ТЗ по строкам сметы не делится.`
+      : `Длительность = чел.-ч / (бригада ${crewSize} × ${shiftHours} ч × ${shifts} смены). Срок ТЗ по строкам сметы не делится.`,
   };
 }
 
@@ -337,6 +363,8 @@ export function planCommercialStage(input: {
   hoursPerShift?: number;
   /** Worker or machine hours from the estimate. Not the GESN hint. */
   normHours?: number | null;
+  /** Headcount from the estimate or a saved stage. Not invented. */
+  crewSize?: number | null;
   lookups: ShiftOutputCandidate[];
   gesnHoursHint: number | null;
 }): CommercialStagePlan {
@@ -376,6 +404,7 @@ export function planCommercialStage(input: {
     shifts,
     gesnHoursHint: input.gesnHoursHint,
     crew: site?.benchmarkCrew ?? [],
+    crewSize: input.crewSize,
   });
   if (fromHours) return fromHours;
   const heuristic = planFromWorkHeuristic({
@@ -634,22 +663,121 @@ const PHASE_RULES: Array<{ phase: number; test: RegExp }> = [
   { phase: 0, test: /подготов|геодез|мобилиз|разбивк/iu },
   { phase: 4, test: /заземл/iu },
   { phase: 3, test: /кабел|лоток|трубопровод/iu },
-  { phase: 2, test: /щебен|песок|песч|геомат|геореш|основан|подушк|подсып/iu },
-  { phase: 3, test: /фундамент|свай/iu },
-  { phase: 1, test: /(?<![а-яё])земл|транше|котлован|(?<![а-яё])бурен|скважин/iu },
+  { phase: 2, test: /щебен|пес(?:ок|к)|песч|геомат|геореш|основан|подушк|подсып|подстилающ|выравнивающ/iu },
+  // Drilling itself stays phase 1 even when it names what the hole is for («бурение скважин под сваи»).
+  { phase: 1, test: /(?<![а-яё])бурен/iu },
+  // Every case form of «свая» («сваи», «сваю», «сваей»), not only «свай»: a pile work that
+  // mentions the hole («пустот между стенкой скважины и телом сваи») is pile work, not drilling.
+  { phase: 3, test: /фундамент|(?<![а-яё])сва[ийяеюё]/iu },
+  { phase: 1, test: /(?<![а-яё])земл|транше|котлован|скважин/iu },
   { phase: 4, test: /(?<![а-яё])электро|обвяз|(?<![а-яё])монтаж/iu },
   { phase: 5, test: /испытан|благоустр|сдача|покраск/iu },
+  // Added after the original rules, so a name that matched before keeps its phase.
+  { phase: 0, test: /расчистк|вырубк|демонтаж|разборк|(?<![а-яё])снос(?![а-яё])/iu },
+  { phase: 1, test: /выемк|насып|планировк|корыт|водопонижен/iu },
+  { phase: 3, test: /бетон|армирован|арматур|опалубк|ростверк|монолит/iu },
+  { phase: 4, test: /металлоконструкц|каркас|ферм[аыуе](?![\p{L}])|балк|колонн|сварк|изоляци|асфальт|покрыти|дорожн\p{L}*\s+одежд/iu },
+  { phase: 5, test: /опрессовк|продувк|пусконалад|антикоррозион|огнезащит|рекультивац|уборк/iu },
 ];
 
-/** Technological phase. A more specific word wins, so «кабель в траншее» stays a cable route. */
+export type WorkType =
+  | "prep"
+  | "earth"
+  | "drilling"
+  | "piles"
+  | "formwork"
+  | "rebar"
+  | "concrete"
+  | "install"
+  | "test"
+  | "backfill"
+  | "landscape"
+  | "unknown";
+
+/** Hint only. Schedule order is the estimate sections, then these ranks inside a section. */
+export const WORK_TYPE_RANK: Record<WorkType, number> = {
+  prep: 0,
+  earth: 10,
+  drilling: 15,
+  piles: 20,
+  formwork: 30,
+  rebar: 40,
+  concrete: 50,
+  install: 60,
+  test: 70,
+  backfill: 80,
+  landscape: 90,
+  unknown: 55,
+};
+
+/**
+ * Work-type hint from the name before the first colon.
+ * «с земли» and «при шнековом бурении» sit after the colon and do not reclassify the work.
+ * «бурение скважин под сваи» stays drilling; a pile that merely mentions a hole stays a pile.
+ */
+export function workTypeHint(name: string, section = ""): WorkType {
+  const colon = name.indexOf(":");
+  const head = (colon > 0 ? name.slice(0, colon) : name).toLocaleLowerCase("ru-RU");
+  const fromName = classifyWorkType(head);
+  if (fromName !== "unknown") return fromName;
+  return classifyWorkType(section.toLocaleLowerCase("ru-RU"));
+}
+
+function classifyWorkType(head: string): WorkType {
+  if (/обратн\p{L}*\s+засып|засыпк/u.test(head)) return "backfill";
+  if (/гидроиспыта|опрессов|испытан/u.test(head)) return "test";
+  if (/опалуб/u.test(head)) return "formwork";
+  if (/арматур|армирован/u.test(head)) return "rebar";
+  if (/бетонир|(?<![а-яё])бетон/u.test(head)) return "concrete";
+  if (/благоустр|огнезащит|рекультивац|покраск/u.test(head)) return "landscape";
+  if (/(?<![а-яё])бурен/u.test(head)) return "drilling";
+  if (/(?<![а-яё])сва[ийяеюё]|основан|подушк|обсадн/u.test(head)) return "piles";
+  if (/разработк|транше|котлован|корыт|(?<![а-яё])земл/u.test(head)) return "earth";
+  if (/монтаж|укладк|прокладк/u.test(head)) return "install";
+  if (/подготов|геодез|расчист|демонтаж/u.test(head)) return "prep";
+  return "unknown";
+}
+
+export interface ConstructionPhaseInfo {
+  phase: number;
+  /** name — the work name decided; section — only the section did; default — nothing matched. */
+  source: "name" | "section" | "default";
+}
+
+export const PHASE_DEFAULT_NOTE =
+  "Порядок работ не определён по названию: этап поставлен в основную фазу. Проверьте связи на графике.";
+
+/**
+ * Technological phase. The work name decides first; the section only helps when
+ * the name says nothing, so «Подготовительные работы» cannot pull a монтаж into phase 0.
+ * Among rules, the first listed wins, so «кабель в траншее» stays a cable route.
+ *
+ * In an estimate name the work comes before the first colon; after it come the conditions
+ * («…обсадных труб: при шнековом бурении», «…конструкций: с земли»). The conditions do not
+ * name the work, so they are checked only after the section.
+ */
+export function constructionPhaseInfo(name: string, section = ""): ConstructionPhaseInfo {
+  const match = (text: string) => PHASE_RULES.find((rule) => rule.test.test(text));
+  const colon = name.indexOf(":");
+  const head = colon > 0 ? name.slice(0, colon) : name;
+  const byHead = match(head);
+  if (byHead) return { phase: byHead.phase, source: "name" };
+  const bySection = section ? match(section) : undefined;
+  if (bySection) return { phase: bySection.phase, source: "section" };
+  const byConditions = colon > 0 ? match(name) : undefined;
+  if (byConditions) return { phase: byConditions.phase, source: "name" };
+  return { phase: 3, source: "default" };
+}
+
 export function constructionPhase(name: string, section = ""): number {
-  const text = `${section} ${name}`;
-  return PHASE_RULES.find((rule) => rule.test.test(text))?.phase ?? 3;
+  return constructionPhaseInfo(name, section).phase;
 }
 
 /**
  * Stages of one phase start together. The next phase starts the day after
- * the longest predecessor. A stage without duration does not push the phase.
+ * the longest predecessor. A stage without a duration inside a phase does not push it;
+ * a phase where no stage has a duration holds one marker day, so the order and the
+ * links survive and the stages do not all start on one date.
  */
 export function placeStagePhases(
   anchor: string,
@@ -684,12 +812,76 @@ export function placeStagePhases(
         spots[index] = { start: cursor, end: cursor, dependsOn: previousIndex };
       }
     }
+    if (!moved && indexes.length > 0) {
+      // No stage of this phase has a duration. It still takes its place in the order:
+      // one marker day, linked to the previous phase. The length stays «не назначена».
+      driver = indexes[0];
+      phaseEnd = cursor;
+      moved = true;
+    }
     if (moved) {
       cursor = alignToWorkday(addDays(phaseEnd, 1), weekendDays);
       previousIndex = driver;
     }
   }
   return spots;
+}
+
+/**
+ * Re-place stages after a duration changed (volume edit, shift or mechanism lever).
+ * Dates follow the stored predecessor, relation and lag, never the array order,
+ * so stages of one phase keep starting together and FS links stay true.
+ * A stage without a predecessor in the list keeps its own start.
+ * Only stages with a duration basis move; the others stay as they are.
+ */
+export function repositionByDependencies<T extends {
+  id: string;
+  start: string;
+  end: string;
+  durationDays?: number | null;
+  durationBasis?: string | null;
+  dependsOn?: string;
+  dependencyType?: "FS" | "SS" | "FF" | "SF";
+  lagDays?: number;
+}>(stages: T[], weekendDays: number[]): T[] {
+  const byId = new Map(stages.map((stage) => [stage.id, stage]));
+  const placed = new Map<string, { start: string; end: string }>();
+  const visiting = new Set<string>();
+
+  const place = (stage: T): { start: string; end: string } => {
+    const done = placed.get(stage.id);
+    if (done) return done;
+    if (!stage.durationBasis || visiting.has(stage.id)) {
+      return { start: stage.start, end: stage.end };
+    }
+    visiting.add(stage.id);
+    const parent = stage.dependsOn ? byId.get(stage.dependsOn) : undefined;
+    const days = stage.durationDays != null && stage.durationDays > 0 ? Math.max(1, Math.ceil(stage.durationDays - 1e-9)) : 0;
+    let wanted = stage.start;
+    if (parent) {
+      const spot = place(parent);
+      const lag = Number.isFinite(stage.lagDays) ? Math.trunc(stage.lagDays ?? 0) : 0;
+      const length = Math.max(1, days);
+      switch (stage.dependencyType ?? "FS") {
+        case "SS": wanted = addDays(spot.start, lag); break;
+        case "FF": wanted = addDays(addDays(spot.end, lag), -(length - 1)); break;
+        case "SF": wanted = addDays(addDays(spot.start, lag), -(length - 1)); break;
+        default: wanted = addDays(spot.end, lag + 1);
+      }
+    }
+    const start = placeByDuration(wanted, weekendDays, [null])[0]?.start ?? wanted;
+    const end = days > 0 ? endAfterWorkingDays(start, days, weekendDays) : start;
+    visiting.delete(stage.id);
+    const spot = { start, end };
+    placed.set(stage.id, spot);
+    return spot;
+  };
+
+  return stages.map((stage) => {
+    if (!stage.durationBasis) return stage;
+    const spot = place(stage);
+    return spot.start === stage.start && spot.end === stage.end ? stage : { ...stage, start: spot.start, end: spot.end };
+  });
 }
 
 export function inclusiveCalendarDays(start: string, end: string): number {

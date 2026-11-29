@@ -196,7 +196,7 @@ describe("wave 2–3 server checks", () => {
       const extracted = extractArchiveSafely("traversal.7z", traversalBytes, target);
       expect(extracted.ok).toBe(false);
       expect(extracted.files).toHaveLength(0);
-      expect(extracted.errors.join(" ")).toMatch(/traversal/i);
+      expect(extracted.errors.join(" ")).toMatch(/выходом из каталога/i);
       expect(fs.existsSync(outside)).toBe(false);
 
       const big = path.join(dir, "big.bin");
@@ -206,7 +206,7 @@ describe("wave 2–3 server checks", () => {
       const limited = extractArchiveSafely("big.7z", fs.readFileSync(oversized), path.join(dir, "big-out"));
       expect(limited.ok).toBe(false);
       expect(limited.files).toHaveLength(0);
-      expect(limited.errors.join(" ")).toMatch(/size limit/i);
+      expect(limited.errors.join(" ")).toMatch(/лимит размера/i);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

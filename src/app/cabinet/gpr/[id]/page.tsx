@@ -759,8 +759,15 @@ export default function GprDetailPage() {
                     stages: schedule.stages.map((s) => {
                       if (s.id !== stage.id) return s;
                       const next = { ...s, crewSize: crew };
+                      const hours = next.formulaVolume;
+                      const shiftHours = next.outputPerShift11h ?? schedule.calendar?.hoursPerShift ?? 11;
+                      const shifts = next.durationShifts ?? schedule.calendar?.shiftsPerDay ?? 2;
+                      const fromCrew = next.benchmarkSource?.startsWith("Нормативные часы") && crew > 0 && hours != null && hours > 0
+                        ? Math.max(1, hours / (crew * shiftHours * shifts))
+                        : next.durationDays;
                       return {
                         ...next,
+                        ...(fromCrew != null && next.benchmarkSource?.startsWith("Нормативные часы") ? { durationDays: fromCrew, mechanismCount: crew } : {}),
                         resources: (next.resources ?? []).map((r) => {
                           if (r.kind === "labor" && /бригада/i.test(r.name)) {
                             return { ...r, quantity: crew };
@@ -772,6 +779,26 @@ export default function GprDetailPage() {
                   });
                 }}
               />
+              {stage.benchmarkSource?.startsWith("Оценка без источника") ? (
+                <Input
+                  type="number"
+                  min={0}
+                  step="any"
+                  title="Оценка без источника, можно изменить"
+                  aria-label={`Оценка без источника · ${stage.name}`}
+                  value={stage.dailyOutput ?? ""}
+                  onChange={(e) => {
+                    const perDay = Number(e.target.value);
+                    if (!(perDay > 0)) return;
+                    const volume = stage.formulaVolume ?? stage.planVolume ?? 0;
+                    updateSchedule(schedule.id, {
+                      stages: schedule.stages.map((item) => item.id === stage.id
+                        ? { ...item, dailyOutput: perDay, ...(volume > 0 ? { durationDays: volume / perDay } : {}) }
+                        : item),
+                    });
+                  }}
+                />
+              ) : null}
               <Input
                 type="number"
                 min={0}

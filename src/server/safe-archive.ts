@@ -91,14 +91,14 @@ function is7z(buf: Buffer): boolean {
 
 function unsafeName(name: string): string | null {
   const normalized = name.replace(/\\/g, "/");
-  if (!normalized || normalized.endsWith("/")) return "directory entry skipped";
+  if (!normalized || normalized.endsWith("/")) return "пропущена запись каталога";
   if (normalized.startsWith("/") || normalized.includes(":/")) {
-    return "absolute path rejected";
+    return "отклонён абсолютный путь";
   }
   if (normalized.split("/").some((p) => p === ".." || p === "")) {
-    return "path traversal rejected";
+    return "отклонён путь с выходом из каталога";
   }
-  if (normalized.length > MAX_NESTING_NAME) return "path too long";
+  if (normalized.length > MAX_NESTING_NAME) return "слишком длинный путь";
   return null;
 }
 
@@ -129,17 +129,17 @@ function extractZipEntries(
     const centralSize = buf.readUInt32LE(eocd + 12);
     const centralOffset = buf.readUInt32LE(eocd + 16);
     if (disk !== 0 || centralDisk !== 0 || diskEntries !== totalEntries) {
-      return [{ name: "?", error: "multi-disk ZIP is not supported" }];
+      return [{ name: "?", error: "многотомный ZIP не поддерживается" }];
     }
     if (
       totalEntries === 0xffff ||
       centralSize === 0xffffffff ||
       centralOffset === 0xffffffff
     ) {
-      return [{ name: "?", error: "ZIP64 archive is not supported" }];
+      return [{ name: "?", error: "архив ZIP64 не поддерживается" }];
     }
     if (centralOffset + centralSize > eocd || centralOffset > buf.length) {
-      return [{ name: "?", error: "invalid central directory bounds" }];
+      return [{ name: "?", error: "повреждён каталог ZIP" }];
     }
 
     const entries: Array<{ name: string; data: Buffer } | { name: string; error: string }> = [];
@@ -147,7 +147,7 @@ function extractZipEntries(
     let totalUncompressed = 0;
     for (let index = 0; index < totalEntries; index += 1) {
       if (cursor + 46 > buf.length || buf.readUInt32LE(cursor) !== 0x02014b50) {
-        entries.push({ name: "?", error: "invalid central directory entry" });
+        entries.push({ name: "?", error: "повреждена запись каталога ZIP" });
         break;
       }
       const flags = buf.readUInt16LE(cursor + 8);
@@ -160,7 +160,7 @@ function extractZipEntries(
       const localOffset = buf.readUInt32LE(cursor + 42);
       const entryEnd = cursor + 46 + nameLen + extraLen + commentLen;
       if (entryEnd > buf.length || localOffset + 30 > buf.length) {
-        entries.push({ name: "?", error: "truncated central directory entry" });
+        entries.push({ name: "?", error: "каталог ZIP обрезан" });
         break;
       }
       const rawName = buf.slice(cursor + 46, cursor + 46 + nameLen);
@@ -173,11 +173,11 @@ function extractZipEntries(
         break;
       }
       if (flags & 0x1) {
-        entries.push({ name, error: "encrypted zip entry rejected" });
+        entries.push({ name, error: "зашифрованный файл в архиве отклонён" });
         continue;
       }
       if (compSize === 0xffffffff || uncompSize === 0xffffffff || localOffset === 0xffffffff) {
-        entries.push({ name, error: "ZIP64 entry is not supported" });
+        entries.push({ name, error: "запись ZIP64 не поддерживается" });
         continue;
       }
       const singleLimit = isNestedArchive(name) ? MAX_SINGLE_ARCHIVE : MAX_SINGLE;
@@ -186,7 +186,7 @@ function extractZipEntries(
         continue;
       }
       if (totalUncompressed + uncompSize > MAX_UNCOMPRESSED) {
-        entries.push({ name, error: "archive uncompressed size limit exceeded" });
+        entries.push({ name, error: "превышен лимит размера распаковки" });
         break;
       }
       const unsafe = unsafeName(name);
@@ -195,7 +195,7 @@ function extractZipEntries(
         continue;
       }
       if (buf.readUInt32LE(localOffset) !== 0x04034b50) {
-        entries.push({ name, error: "invalid local file header" });
+        entries.push({ name, error: "повреждён заголовок файла в ZIP" });
         continue;
       }
       const localNameLen = buf.readUInt16LE(localOffset + 26);
@@ -203,7 +203,7 @@ function extractZipEntries(
       const dataStart = localOffset + 30 + localNameLen + localExtraLen;
       const dataEnd = dataStart + compSize;
       if (dataEnd > buf.length) {
-        entries.push({ name, error: "truncated compressed data" });
+        entries.push({ name, error: "сжатые данные обрезаны" });
         continue;
       }
       try {
@@ -218,13 +218,13 @@ function extractZipEntries(
           continue;
         }
         if (data.length !== uncompSize || data.length > singleLimit) {
-          entries.push({ name, error: "inflated size does not match archive metadata" });
+          entries.push({ name, error: "размер после распаковки не совпал с архивом" });
           continue;
         }
         totalUncompressed += data.length;
         entries.push({ name, data });
       } catch (error) {
-        entries.push({ name, error: error instanceof Error ? error.message : "inflate failed" });
+        entries.push({ name, error: error instanceof Error ? error.message : "не удалось распаковать файл" });
       }
     }
     return entries;
@@ -247,7 +247,7 @@ function extractZipEntries(
     const nameStart = offset + 30;
     const nameEnd = nameStart + nameLen;
     if (nameEnd + extraLen > buf.length) {
-      out.push({ name: "?", error: "truncated local header" });
+      out.push({ name: "?", error: "заголовок файла в ZIP обрезан" });
       break;
     }
     const rawName = buf.slice(nameStart, nameEnd);
@@ -258,18 +258,18 @@ function extractZipEntries(
     if (flags & 0x8) {
       out.push({
         name,
-        error: "zip data descriptor / streaming entry not supported",
+        error: "потоковая запись ZIP не поддерживается",
       });
       break;
     }
     if (flags & 0x1) {
-      out.push({ name, error: "encrypted zip entry rejected" });
+      out.push({ name, error: "зашифрованный файл в архиве отклонён" });
       offset = dataStart + compSize;
       continue;
     }
     const dataEnd = dataStart + compSize;
     if (dataEnd > buf.length) {
-      out.push({ name, error: "truncated compressed data" });
+      out.push({ name, error: "сжатые данные обрезаны" });
       break;
     }
     const unsafe = unsafeName(name);
@@ -289,7 +289,7 @@ function extractZipEntries(
       continue;
     }
     if (totalUncompressed + uncompSize > MAX_UNCOMPRESSED) {
-      out.push({ name, error: "archive uncompressed size limit exceeded" });
+      out.push({ name, error: "превышен лимит размера распаковки" });
       break;
     }
     const compressed = buf.slice(dataStart, dataEnd);
@@ -307,7 +307,7 @@ function extractZipEntries(
         continue;
       }
       if (data.length > singleLimit) {
-        out.push({ name, error: "inflated size over limit" });
+        out.push({ name, error: "размер после распаковки превысил лимит" });
         offset = dataEnd;
         continue;
       }
@@ -316,7 +316,7 @@ function extractZipEntries(
     } catch (e) {
       out.push({
         name,
-        error: e instanceof Error ? e.message : "inflate failed",
+        error: e instanceof Error ? e.message : "не удалось распаковать файл",
       });
     }
     offset = dataEnd;
@@ -557,7 +557,7 @@ function parseTarEntries(buf: Buffer): MemoryEntry[] {
     }
     const singleLimit = isNestedArchive(name) ? MAX_SINGLE_ARCHIVE : MAX_SINGLE;
     if (data.length > singleLimit || total + data.length > MAX_UNCOMPRESSED) {
-      entries.push({ name, error: "archive uncompressed size limit exceeded" });
+      entries.push({ name, error: "превышен лимит размера распаковки" });
       break;
     }
     total += data.length;
@@ -653,7 +653,7 @@ function extract7zEntries(bytes: Buffer): MemoryEntry[] {
     let files = 0;
     for (const member of members) {
       if (member.symlink) {
-        rejected.push({ name: member.name, error: "symlink rejected" });
+        rejected.push({ name: member.name, error: "ссылка в архиве отклонена" });
         continue;
       }
       const unsafe = unsafeName(member.name);
@@ -664,7 +664,7 @@ function extract7zEntries(bytes: Buffer): MemoryEntry[] {
       files += 1;
       const singleLimit = isNestedArchive(member.name) ? MAX_SINGLE_ARCHIVE : MAX_SINGLE;
       if (!Number.isFinite(member.size) || member.size < 0 || member.size > singleLimit || total + member.size > MAX_UNCOMPRESSED || files > MAX_FILES) {
-        rejected.push({ name: member.name, error: files > MAX_FILES ? `file limit ${MAX_FILES} exceeded` : "archive uncompressed size limit exceeded" });
+        rejected.push({ name: member.name, error: files > MAX_FILES ? `превышен лимит числа файлов (${MAX_FILES})` : "превышен лимит размера распаковки" });
         continue;
       }
       total += member.size;
@@ -686,7 +686,7 @@ function extract7zEntries(bytes: Buffer): MemoryEntry[] {
         const stat = fs.lstatSync(abs);
         if (stat.isSymbolicLink() || !pathInside(outDir, abs)) {
           entries.length = 0;
-          entries.push({ name: rel, error: stat.isSymbolicLink() ? "symlink rejected" : "path traversal rejected" });
+          entries.push({ name: rel, error: stat.isSymbolicLink() ? "ссылка в архиве отклонена" : "отклонён путь с выходом из каталога" });
           return false;
         }
         if (stat.isDirectory()) {
@@ -695,13 +695,13 @@ function extract7zEntries(bytes: Buffer): MemoryEntry[] {
         }
         if (!stat.isFile()) {
           entries.length = 0;
-          entries.push({ name: rel, error: "symlink rejected" });
+          entries.push({ name: rel, error: "ссылка в архиве отклонена" });
           return false;
         }
         const unsafe = unsafeName(rel);
         if (unsafe || stat.size > MAX_SINGLE_ARCHIVE || readTotal + stat.size > MAX_UNCOMPRESSED) {
           entries.length = 0;
-          entries.push({ name: rel, error: unsafe ?? "archive uncompressed size limit exceeded" });
+          entries.push({ name: rel, error: unsafe ?? "превышен лимит размера распаковки" });
           return false;
         }
         readTotal += stat.size;

@@ -653,10 +653,23 @@ export function PlanFactGantt({
                       <div className="pointer-events-none absolute inset-y-0 z-[5] w-0.5 bg-rose-500" style={{ left: todayOffset * dayWidth }} title={`Сегодня ${formatDate(today)}`} data-testid="gantt-today-marker" />
                     ) : null}
                     <div
-                      className={`absolute top-5 z-[6] h-7 rounded-full bg-stone-300 shadow-sm ring-1 ring-stone-400/50 ${isSaving ? "opacity-50" : ""}`}
-                      style={{ left, width }}
+                      className={`absolute top-5 z-[6] flex h-7 items-center overflow-hidden rounded-full shadow-sm ring-1 ${
+                        stage.durationBasis === "unconfirmed"
+                          ? "bg-amber-200 text-amber-950 ring-amber-700/40"
+                          : stage.benchmarkSource?.startsWith("Оценка без источника")
+                            ? "bg-sky-200 text-sky-950 ring-sky-700/40"
+                            : "bg-stone-300 ring-stone-400/50"
+                      } ${isSaving ? "opacity-50" : ""}`}
+                      style={{
+                        left,
+                        width,
+                        backgroundImage: stage.durationBasis === "unconfirmed"
+                          ? "repeating-linear-gradient(135deg, transparent, transparent 4px, rgba(120,53,15,0.28) 4px, rgba(120,53,15,0.28) 6px)"
+                          : undefined,
+                      }}
                       title={barTitle}
                       data-testid={`gantt-plan-bar-${stage.id}`}
+                      data-gantt-mark={stage.durationBasis === "unconfirmed" ? "нет нормы" : stage.benchmarkSource?.startsWith("Оценка без источника") ? "оценка без источника" : undefined}
                     >
                       <div
                         className="absolute inset-y-0 left-0 right-2 cursor-grab rounded-l-full focus-visible:outline-none active:cursor-grabbing"
@@ -677,6 +690,11 @@ export function PlanFactGantt({
                         }}
                         data-testid={`gantt-move-handle-${stage.id}`}
                       />
+                      {stage.durationBasis === "unconfirmed" ? (
+                        <span className="pointer-events-none absolute left-2 text-[10px] font-semibold">нет нормы</span>
+                      ) : stage.benchmarkSource?.startsWith("Оценка без источника") ? (
+                        <span className="pointer-events-none absolute left-2 truncate pr-4 text-[10px] font-semibold">оценка без источника</span>
+                      ) : null}
                       <button
                         type="button"
                         aria-label={`Изменить длительность этапа ${stage.name}`}

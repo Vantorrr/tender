@@ -137,4 +137,9 @@ describe("upload does not call a model, and .gsfx stays one document", () => {
     const docs = readAppData().documents.filter((document) => document.procurementId === created.id);
     expect(docs.some((document) => /пояснение\.txt$/u.test(document.fileName))).toBe(true);
   });
+
+  it("tells the user that .gge is not supported", async () => {
+    const parsed = await analyzeUpload("смета.gge", "other", Buffer.from("gge"), { useLlm: false, heavyOcr: false });
+    expect(parsed.analyticalNote).toBe("Формат .gge пока не поддерживается, загрузите xlsx/xml из ГРАНД-Сметы");
+  });
 });

@@ -1,9 +1,15 @@
 import {
   gesnHoursHint,
-  constructionPhase,
+  constructionPhaseInfo,
+  laborCrewSize,
+  PHASE_DEFAULT_NOTE,
+  placeByDuration,
   placeStagePhases,
   planCommercialStage,
+  WORK_TYPE_RANK,
+  workTypeHint,
   type ShiftOutputCandidate,
+  type WorkType,
 } from "@/lib/commercial-packages";
 import { classifyDirectCostBucket, isWorkActivityName } from "@/lib/cost-engine";
 import { isUnusableEstimateLine } from "@/lib/estimate-noise";
@@ -24,6 +30,9 @@ export interface CommercialStageOptions {
  * One stage per estimate section and work.
  * Identical materials merge only inside that pair, so a row from another section stays put.
  */
+export const DURATION_NO_NORM_NOTE =
+  "Нет нормы выработки и нормативных часов для этой работы. Длительность не назначена: задайте срок вручную или загрузите нормы.";
+
 export const GPR_DATES_MISSING = "Срок не указан в документах — проставьте даты на графике";
 
 function ruOrIsoDate(value: string): string | null {
@@ -217,6 +226,7 @@ export function buildStagesFromEstimatePositions(
 
     const resourcesMerged = mergeStageResources(resources);
     const normHours = hoursOnPositions(rows) ?? lookupNormHours(sectionName, workName, normHourHints);
+    const statedCrew = headcountOnRows(rows);
     const plan = planCommercialStage({
       workName,
       unit: physicalUnit,
@@ -224,9 +234,11 @@ export function buildStagesFromEstimatePositions(
       shiftsPerDay,
       hoursPerShift,
       normHours,
+      crewSize: statedCrew,
       lookups,
       gesnHoursHint: gesnHoursHint(resourcesMerged),
     });
+    const crewSize = statedCrew ?? laborCrewSize(plan.benchmarkCrew) ?? 0;
     return {
       id: stageId,
       name: workName,
@@ -234,7 +246,7 @@ export function buildStagesFromEstimatePositions(
       start: anchor,
       end: anchor,
       sequence: index + 1,
-      crewSize: 0,
+      crewSize,
       ...(physicalVolume != null && physicalUnit ? { planVolume: physicalVolume, planUnit: physicalUnit } : {}),
       durationBasis: plan.durationBasis,
       ...(plan.durationDays != null ? { durationDays: plan.durationDays } : {}),
@@ -253,23 +265,97 @@ export function buildStagesFromEstimatePositions(
       ...(plan.gesnHoursHint != null ? { gesnHoursHint: plan.gesnHoursHint } : {}),
       ...(plan.benchmarkSource ? { benchmarkSource: plan.benchmarkSource } : {}),
       ...(plan.benchmarkCrew.length ? { benchmarkCrew: plan.benchmarkCrew } : {}),
+      ...(plan.note || plan.durationBasis === "unconfirmed"
+        ? { durationNote: plan.note ?? DURATION_NO_NORM_NOTE }
+        : {}),
       resources: resourcesMerged,
     };
   });
-  const placed = placeStagePhases(anchor, weekendDays, drafted.map((stage) => ({
-    phase: constructionPhase(stage.name, stage.sectionName ?? ""),
+  const namePhases = drafted.map((stage) => constructionPhaseInfo(stage.name, stage.sectionName ?? ""));
+  const sectionIndex = new Map<string, number>();
+  for (const stage of drafted) {
+    const key = (stage.sectionName ?? "").trim() || "\0";
+    if (!sectionIndex.has(key)) sectionIndex.set(key, sectionIndex.size);
+  }
+  const types = drafted.map((stage) => workTypeHint(stage.name, stage.sectionName ?? ""));
+  const placed = placeStagePhases(anchor, weekendDays, drafted.map((stage, index) => ({
+    phase: (sectionIndex.get((stage.sectionName ?? "").trim() || "\0") ?? 0) * 100 + WORK_TYPE_RANK[types[index]!],
     durationDays: stage.durationDays ?? null,
   })));
-  return drafted.map((stage, index) => {
+  const scheduled = drafted.map((stage, index) => {
     const spot = placed[index];
     const predecessor = spot?.dependsOn;
     return {
       ...stage,
+      ...(namePhases[index]!.source === "default" ? { phaseNote: PHASE_DEFAULT_NOTE } : {}),
       start: spot?.start ?? anchor,
       end: spot?.end ?? anchor,
       ...(predecessor != null ? { dependsOn: drafted[predecessor]?.id, dependencyType: "FS" as const } : {}),
     };
   });
+  return enforceTechnology(scheduled, types, weekendDays);
+}
+
+function addCalendarDays(iso: string, days: number): string {
+  const date = new Date(`${iso}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+/** Technological FS on top of section order. Does not invent a duration. */
+function enforceTechnology(stages: GprStage[], types: WorkType[], weekendDays: number[]): GprStage[] {
+  const next = stages.map((stage) => ({ ...stage }));
+  const latest = (wanted: WorkType) => {
+    let end = "";
+    let id = "";
+    types.forEach((type, index) => {
+      if (type !== wanted) return;
+      const stage = next[index]!;
+      if (!end || stage.end > end) {
+        end = stage.end;
+        id = stage.id;
+      }
+    });
+    return end ? { end, id } : null;
+  };
+  const pushAfter = (index: number, preds: Array<{ end: string; id: string } | null>) => {
+    const pred = preds
+      .filter((item): item is { end: string; id: string } => item != null)
+      .sort((left, right) => (left.end < right.end ? 1 : left.end > right.end ? -1 : 0))[0];
+    if (!pred || pred.id === next[index]!.id) return;
+    const stage = next[index]!;
+    if (stage.start > pred.end) return;
+    const start = addCalendarDays(pred.end, 1);
+    const days = stage.durationDays != null && stage.durationDays > 0 ? stage.durationDays : null;
+    const spot = placeByDuration(start, weekendDays, [days])[0];
+    next[index] = {
+      ...stage,
+      start: spot?.start ?? start,
+      end: spot?.end ?? start,
+      dependsOn: pred.id,
+      dependencyType: "FS",
+    };
+  };
+  for (let pass = 0; pass < 3; pass += 1) {
+    types.forEach((type, index) => {
+      if (type === "concrete") pushAfter(index, [latest("formwork"), latest("rebar")]);
+      if (type === "test") pushAfter(index, [latest("install")]);
+      if (type === "backfill") pushAfter(index, [latest("earth"), latest("test")]);
+    });
+  }
+  return next;
+}
+
+function headcountOnRows(rows: CalcPosition[]): number | null {
+  let best = 0;
+  for (const row of rows) {
+    if (row.isWorkItem) continue;
+    const unit = row.unit.toLocaleLowerCase("ru-RU").replace(/\s/g, "");
+    if (/(?:маш|чел|н)[.\u00b7\-]*ч/u.test(unit)) continue;
+    if (unit !== "чел" && unit !== "чел.") continue;
+    if (row.quantity > best) best = row.quantity;
+  }
+  return best > 0 ? best : null;
 }
 
 export function signedQuantityBySection(

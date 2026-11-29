@@ -277,7 +277,7 @@ describe("commercial package duration", () => {
       gesnHoursHint: 40,
     });
     expect(drilling.durationBasis).toBe("output_shift");
-    expect(drilling.durationDays).toBeCloseTo(2648.0544 / 22, 5);
+    expect(drilling.durationDays).toBeCloseTo(2648.0544 / (2 * 22), 5);
     expect(drilling.durationDays ?? 0).toBeGreaterThanOrEqual(1);
     expect(drilling.benchmarkSource).toMatch(/Нормативные часы сметы/);
     expect(drilling.note).toMatch(/не делится/);
@@ -293,13 +293,27 @@ describe("commercial package duration", () => {
       lookups: [],
       gesnHoursHint: null,
     });
-    expect(short.durationDays).toBe(1);
+    expect(short.durationDays).toBeNull();
     expect(short.formulaVolume).toBeCloseTo(3.519, 5);
-    expect(short.durationBasis).toBe("output_shift");
-    const withMachine = applyLeverToStored({ ...short, start: "2026-12-01", end: "2026-12-01" }, "mechanism");
+    expect(short.durationBasis).toBe("unconfirmed");
+    expect(short.note).toMatch(/Нужна бригада/);
+    const withCrew = planCommercialStage({
+      workName: "Заполнение раствором пустот между стенкой скважины и телом сваи",
+      unit: "м3",
+      volume: 1.53,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      normHours: 3.519,
+      crewSize: 1,
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(withCrew.durationDays).toBe(1);
+    expect(withCrew.durationBasis).toBe("output_shift");
+    const withMachine = applyLeverToStored({ ...withCrew, start: "2026-12-01", end: "2026-12-01" }, "mechanism");
     expect(withMachine.formulaVolume).toBeCloseTo(3.519, 5);
     expect(withMachine.durationDays).toBe(1);
-    const doubled = formulaAfterVolumeChange({ ...short, planVolume: 1.53, formulaPerPhysical: 3.519 / 1.53 }, 3.06);
+    const doubled = formulaAfterVolumeChange({ ...withCrew, planVolume: 1.53, formulaPerPhysical: 3.519 / 1.53 }, 3.06);
     expect(doubled.formulaVolume).toBeCloseTo(7.038, 5);
     expect(doubled.durationDays).toBe(1);
     expect(hoursOnPositions([
@@ -380,7 +394,8 @@ describe("commercial package duration", () => {
     });
     const bore = stages.find((stage) => stage.name.includes("Бурение"))!;
     const idle = stages.find((stage) => stage.name === "Погрузка")!;
-    expect(bore.durationDays).toBeCloseTo(2648.0544 / 22, 5);
+    expect(bore.durationDays).toBeCloseTo(2648.0544 / (2 * 22), 5);
+    expect(bore.crewSize).toBe(2);
     expect(bore.start).toBe("2026-12-01");
     expect(bore.end > bore.start).toBe(true);
     expect(bore.end).not.toBe(deadline.end);
@@ -417,7 +432,7 @@ describe("commercial package duration", () => {
     const ground = stages.find((stage) => stage.name.includes("заземл"))!;
     expect(earth.durationDays).toBe(10);
     expect(bore.durationDays).toBe(20);
-    expect(earth.start).toBe(bore.start);
+    expect(bore.start > earth.end).toBe(true);
     expect(base.start > bore.end).toBe(true);
     expect(cable.durationDays).toBe(10);
     expect(cable.start > base.end).toBe(true);
@@ -434,8 +449,10 @@ describe("commercial package duration", () => {
       { phase: 2, durationDays: null },
       { phase: 3, durationDays: 5 },
     ]);
-    expect(idle[2]?.start).toBe("2026-12-11");
-    expect(idle[2]?.dependsOn).toBe(0);
+    // A phase with no duration holds one marker day: the order and the links survive.
+    expect(idle[1]?.start).toBe("2026-12-11");
+    expect(idle[2]?.start).toBe("2026-12-12");
+    expect(idle[2]?.dependsOn).toBe(1);
     expect(idle[1]?.dependsOn).toBe(0);
   });
 });
