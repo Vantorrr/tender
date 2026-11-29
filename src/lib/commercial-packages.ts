@@ -9,6 +9,7 @@
  * become days as hours / (11 h × shifts). A TZ window is still not sliced.
  */
 import { foldNormSearch } from "@/lib/client-norms";
+import { directoryCrew } from "@/lib/crew-benchmarks";
 
 export const GPR_DURATION_FROM_OUTPUT =
   "Длительность этапов посчитана из выработки за смену 11 часов, числа смен и числа механизмов. Срок ТЗ не делится поровну по строкам сметы.";
@@ -63,42 +64,6 @@ export interface CommercialStagePlan {
 }
 
 const FILE4 = "04 фото рабочего дня и потребность участков";
-
-const ORCH_CREW_068: BenchmarkCrewLine[] = [
-  { role: "Сварщики", count: 2, kind: "labor" },
-  { role: "Монтажники", count: 12, kind: "labor" },
-  { role: "Подсобные рабочие", count: 2, kind: "labor" },
-  { role: "Дизельные подстанции", count: 1, kind: "equipment" },
-];
-
-const ORCH_CREW_88127: BenchmarkCrewLine[] = [
-  { role: "Сварщики", count: 1, kind: "labor" },
-  { role: "Монтажники", count: 5, kind: "labor" },
-  { role: "Подсобные рабочие", count: 5, kind: "labor" },
-  { role: "Водитель вахтовки", count: 2, kind: "labor" },
-  { role: "Машинист экскаватора", count: 2, kind: "labor" },
-  { role: "Вахтовка", count: 1, kind: "equipment" },
-  { role: "Экскаватор", count: 1, kind: "equipment" },
-];
-
-const PIPE_CREW: BenchmarkCrewLine[] = [
-  { role: "Сварщики", count: 4, kind: "labor" },
-  { role: "Монтажники", count: 10, kind: "labor" },
-  { role: "Подсобные рабочие", count: 2, kind: "labor" },
-  { role: "Дизельные подстанции", count: 2, kind: "equipment" },
-  { role: "Машинист КМУ", count: 1, kind: "labor" },
-  { role: "Машинист трубоукладчика", count: 3, kind: "labor" },
-  { role: "Дизелист", count: 1, kind: "labor" },
-  { role: "Трубоукладчик", count: 1, kind: "equipment" },
-  { role: "Бензовоз", count: 1, kind: "equipment" },
-];
-
-const DRILLING_CREW: BenchmarkCrewLine[] = [
-  { role: "Машинист экскаватора", count: 2, kind: "labor" },
-  { role: "Водитель вахтовки", count: 2, kind: "labor" },
-  { role: "Экскаватор", count: 1, kind: "equipment" },
-  { role: "Вахтовка", count: 1, kind: "equipment" },
-];
 
 export function durationDaysFromOutput(input: {
   volume: number;
@@ -214,7 +179,7 @@ export function pickShiftOutput(
 }
 
 function orchCrew(name: string): BenchmarkCrewLine[] {
-  return siteHint(name) === "88-127" ? ORCH_CREW_88127 : ORCH_CREW_068;
+  return directoryCrew(siteHint(name) === "88-127" ? "orch88127" : "orch068");
 }
 
 function emptyPlan(gesnHoursHint: number | null, note: string | null, crew: BenchmarkCrewLine[] = [], source: string | null = null): CommercialStagePlan {
@@ -252,15 +217,10 @@ function heuristicDaily(name: string, unit: string | null): { perDay: number; no
 
 function heuristicCrew(name: string): BenchmarkCrewLine[] {
   const text = foldNormSearch(name);
-  if (/заземл|кабел/u.test(text)) return [{ role: "Электромонтажники", count: 4, kind: "labor" }];
-  if (/бурен|скважин/u.test(text)) return DRILLING_CREW;
-  if (/(?<![а-яё])земл|транше|котлован|щебен|пес(?:ок|к)|геомат/u.test(text)) {
-    return [
-      { role: "Машинист экскаватора", count: 2, kind: "labor" },
-      { role: "Экскаватор", count: 1, kind: "equipment" },
-    ];
-  }
-  if (/фундамент/u.test(text)) return [{ role: "Монтажники", count: 4, kind: "labor" }, { role: "Экскаватор", count: 1, kind: "equipment" }];
+  if (/заземл|кабел/u.test(text)) return directoryCrew("cable");
+  if (/бурен|скважин/u.test(text)) return directoryCrew("drilling");
+  if (/(?<![а-яё])земл|транше|котлован|щебен|пес(?:ок|к)|геомат/u.test(text)) return directoryCrew("earth");
+  if (/фундамент/u.test(text)) return directoryCrew("foundation");
   return [];
 }
 
@@ -438,7 +398,7 @@ function sitePlan(
     return emptyPlan(
       gesnHoursHint,
       "Суточной нормы бурения в файле 4 нет. Длительность не назначена.",
-      DRILLING_CREW,
+      directoryCrew("drilling"),
       `${FILE4}, шифр 88-127: бурение. Состав техники с листа потребности, отдельной суточной нормы нет.`,
     );
   }
@@ -446,7 +406,7 @@ function sitePlan(
     const scaled = volumeInNormUnits(volume ?? 0, unit, "м");
     const source = `${FILE4}, шифр 0-68: 1 сварщик делает 3 стыка = 30 м, 4 сварщика 12 стыков = 120 м в день`;
     if (scaled == null || volume == null) {
-      return emptyPlan(gesnHoursHint, "Норма трубы задана в метрах. Единица работы не совпала, длительность не назначена.", PIPE_CREW, source);
+      return emptyPlan(gesnHoursHint, "Норма трубы задана в метрах. Единица работы не совпала, длительность не назначена.", directoryCrew("pipe"), source);
     }
     return {
       durationBasis: "site_daily",
@@ -459,7 +419,7 @@ function sitePlan(
       mechanismCount: 4,
       durationShifts: 1,
       benchmarkSource: source,
-      benchmarkCrew: PIPE_CREW,
+      benchmarkCrew: directoryCrew("pipe"),
       gesnHoursHint,
       note: "120 м в день уже суточная норма четырёх сварщиков и на число смен повторно не умножается.",
     };

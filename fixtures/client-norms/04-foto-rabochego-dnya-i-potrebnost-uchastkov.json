@@ -809,5 +809,166 @@
   "notes": [
     "Это эталон фактической выработки и составов по конкретным шифрам, не универсальный ценник.",
     "В резолюциях фигурируют дневная и ночная смены и перевод техники на суточный режим — согласуется с профилем 2×11 ч без выходных, не с 7+1."
-  ]
+  ],
+  "crewBenchmarks": {
+    "drilling": [
+      {
+        "role": "Машинист экскаватора",
+        "count": 2,
+        "kind": "labor"
+      },
+      {
+        "role": "Водитель вахтовки",
+        "count": 2,
+        "kind": "labor"
+      },
+      {
+        "role": "Экскаватор",
+        "count": 1,
+        "kind": "equipment"
+      },
+      {
+        "role": "Вахтовка",
+        "count": 1,
+        "kind": "equipment"
+      }
+    ],
+    "pipe": [
+      {
+        "role": "Сварщики",
+        "count": 4,
+        "kind": "labor"
+      },
+      {
+        "role": "Монтажники",
+        "count": 10,
+        "kind": "labor"
+      },
+      {
+        "role": "Подсобные рабочие",
+        "count": 2,
+        "kind": "labor"
+      },
+      {
+        "role": "Дизельные подстанции",
+        "count": 2,
+        "kind": "equipment"
+      },
+      {
+        "role": "Машинист КМУ",
+        "count": 1,
+        "kind": "labor"
+      },
+      {
+        "role": "Машинист трубоукладчика",
+        "count": 3,
+        "kind": "labor"
+      },
+      {
+        "role": "Дизелист",
+        "count": 1,
+        "kind": "labor"
+      },
+      {
+        "role": "Трубоукладчик",
+        "count": 1,
+        "kind": "equipment"
+      },
+      {
+        "role": "Бензовоз",
+        "count": 1,
+        "kind": "equipment"
+      }
+    ],
+    "orch068": [
+      {
+        "role": "Сварщики",
+        "count": 2,
+        "kind": "labor"
+      },
+      {
+        "role": "Монтажники",
+        "count": 12,
+        "kind": "labor"
+      },
+      {
+        "role": "Подсобные рабочие",
+        "count": 2,
+        "kind": "labor"
+      },
+      {
+        "role": "Дизельные подстанции",
+        "count": 1,
+        "kind": "equipment"
+      }
+    ],
+    "orch88127": [
+      {
+        "role": "Сварщики",
+        "count": 1,
+        "kind": "labor"
+      },
+      {
+        "role": "Монтажники",
+        "count": 5,
+        "kind": "labor"
+      },
+      {
+        "role": "Подсобные рабочие",
+        "count": 5,
+        "kind": "labor"
+      },
+      {
+        "role": "Водитель вахтовки",
+        "count": 2,
+        "kind": "labor"
+      },
+      {
+        "role": "Машинист экскаватора",
+        "count": 2,
+        "kind": "labor"
+      },
+      {
+        "role": "Вахтовка",
+        "count": 1,
+        "kind": "equipment"
+      },
+      {
+        "role": "Экскаватор",
+        "count": 1,
+        "kind": "equipment"
+      }
+    ],
+    "earth": [
+      {
+        "role": "Машинист экскаватора",
+        "count": 2,
+        "kind": "labor"
+      },
+      {
+        "role": "Экскаватор",
+        "count": 1,
+        "kind": "equipment"
+      }
+    ],
+    "cable": [
+      {
+        "role": "Электромонтажники",
+        "count": 4,
+        "kind": "labor"
+      }
+    ],
+    "foundation": [
+      {
+        "role": "Монтажники",
+        "count": 4,
+        "kind": "labor"
+      },
+      {
+        "role": "Экскаватор",
+        "count": 1,
+        "kind": "equipment"
+      }
+    ]
+  }
 }
