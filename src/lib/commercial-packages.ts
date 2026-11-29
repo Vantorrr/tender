@@ -692,6 +692,63 @@ export function placeStagePhases(
   return spots;
 }
 
+/**
+ * Re-place stages after a duration changed (volume edit, shift or mechanism lever).
+ * Dates follow the stored predecessor, relation and lag, never the array order,
+ * so stages of one phase keep starting together and FS links stay true.
+ * A stage without a predecessor in the list keeps its own start.
+ * Only stages with a duration basis move; the others stay as they are.
+ */
+export function repositionByDependencies<T extends {
+  id: string;
+  start: string;
+  end: string;
+  durationDays?: number | null;
+  durationBasis?: string | null;
+  dependsOn?: string;
+  dependencyType?: "FS" | "SS" | "FF" | "SF";
+  lagDays?: number;
+}>(stages: T[], weekendDays: number[]): T[] {
+  const byId = new Map(stages.map((stage) => [stage.id, stage]));
+  const placed = new Map<string, { start: string; end: string }>();
+  const visiting = new Set<string>();
+
+  const place = (stage: T): { start: string; end: string } => {
+    const done = placed.get(stage.id);
+    if (done) return done;
+    if (!stage.durationBasis || visiting.has(stage.id)) {
+      return { start: stage.start, end: stage.end };
+    }
+    visiting.add(stage.id);
+    const parent = stage.dependsOn ? byId.get(stage.dependsOn) : undefined;
+    const days = stage.durationDays != null && stage.durationDays > 0 ? Math.max(1, Math.ceil(stage.durationDays - 1e-9)) : 0;
+    let wanted = stage.start;
+    if (parent) {
+      const spot = place(parent);
+      const lag = Number.isFinite(stage.lagDays) ? Math.trunc(stage.lagDays ?? 0) : 0;
+      const length = Math.max(1, days);
+      switch (stage.dependencyType ?? "FS") {
+        case "SS": wanted = addDays(spot.start, lag); break;
+        case "FF": wanted = addDays(addDays(spot.end, lag), -(length - 1)); break;
+        case "SF": wanted = addDays(addDays(spot.start, lag), -(length - 1)); break;
+        default: wanted = addDays(spot.end, lag + 1);
+      }
+    }
+    const start = placeByDuration(wanted, weekendDays, [null])[0]?.start ?? wanted;
+    const end = days > 0 ? endAfterWorkingDays(start, days, weekendDays) : start;
+    visiting.delete(stage.id);
+    const spot = { start, end };
+    placed.set(stage.id, spot);
+    return spot;
+  };
+
+  return stages.map((stage) => {
+    if (!stage.durationBasis) return stage;
+    const spot = place(stage);
+    return spot.start === stage.start && spot.end === stage.end ? stage : { ...stage, start: spot.start, end: spot.end };
+  });
+}
+
 export function inclusiveCalendarDays(start: string, end: string): number {
   const from = Date.parse(`${start}T00:00:00Z`);
   const to = Date.parse(`${end}T00:00:00Z`);

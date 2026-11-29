@@ -42,7 +42,7 @@ import {
   GPR_UNCONFIRMED_DURATION,
   applyLeverToStored,
   deadlineView,
-  placeByDuration,
+  repositionByDependencies,
   MAX_VOR_VOLUME,
   formulaAfterVolumeChange,
   shiftsForDeadline,
@@ -3041,16 +3041,7 @@ function buildDraftStagesFromEstimate(
 }
 
 function repositionDurationStages(stages: GprStage[], weekendDays: number[]): GprStage[] {
-  const movable = stages.map((stage, index) => ({ stage, index })).filter((row) => row.stage.durationBasis);
-  const anchor = movable[0]?.stage.start;
-  if (!anchor) return stages;
-  const placed = placeByDuration(anchor, weekendDays, movable.map((row) => row.stage.durationDays ?? null));
-  return stages.map((stage, index) => {
-    const placeIndex = movable.findIndex((row) => row.index === index);
-    if (placeIndex < 0) return stage;
-    const spot = placed[placeIndex];
-    return spot ? { ...stage, start: spot.start, end: spot.end } : stage;
-  });
+  return repositionByDependencies(stages, weekendDays);
 }
 
 type CustomerOriginalDocument = {
