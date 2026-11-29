@@ -925,6 +925,9 @@ export async function analyzeUpload(
 ): Promise<UploadAnalysis> {
   const useLlm = Boolean(options.useLlm);
   const heavyOcr = options.heavyOcr !== false;
+  if (fileName.toLowerCase().endsWith(".gge")) {
+    return unrecognized(fileName, "Формат .gge пока не поддерживается, загрузите xlsx/xml из ГРАНД-Сметы");
+  }
   if (fileName.toLowerCase().endsWith(".gsfx")) return analyzeGsfx(fileName, buf);
   const legacyXls = fileType === "xls" || (fileName.toLowerCase().endsWith(".xls") && !fileName.toLowerCase().endsWith(".xlsx"));
   const modernSheet = fileType === "xlsx" || fileName.toLowerCase().endsWith(".xlsx") || fileName.toLowerCase().endsWith(".xlsm");

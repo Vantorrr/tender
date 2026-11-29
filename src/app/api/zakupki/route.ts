@@ -21,7 +21,7 @@ import {
   updateMoney,
   updateProcurement,
 } from "@/server/repo";
-import { assertSection } from "@/server/acl";
+import { assertGprWrite, assertSection } from "@/server/acl";
 import { withSection, json } from "@/server/http";
 import type { MoneyPayment, MoneyPlan, ReviewStatus } from "@/lib/types";
 import { procurementStatusSnapshot } from "@/server/db";
@@ -166,6 +166,7 @@ export async function POST(req: Request) {
       return json({ ...getBootstrap(user), scheduleOutcome: schedule.outcome });
     }
     if (body.action === "makeOfficialPackage") {
+      assertGprWrite(user);
       await repairBrokenEstimateDocuments(user.id, body.id!);
       const official = makeOfficialCalculationAndSchedule(user.id, body.id!);
       return json({

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { constructionPhaseInfo } from "@/lib/commercial-packages";
+import { constructionPhaseInfo, workTypeHint } from "@/lib/commercial-packages";
 import { buildStagesFromEstimatePositions } from "@/lib/estimate-stages";
 import type { GprStage } from "@/lib/types";
 
@@ -156,6 +156,39 @@ describe("GPR from different kinds of estimates", () => {
     expect(grout.start > drilling.end).toBe(true);
     expect(casing.start).toBe(grout.start);
     expect(heads.start > grout.start).toBe(true);
+    expectHonestPlan(stages);
+  });
+
+  it("backfill follows excavation and a pressure test, even when the estimate lists it earlier", () => {
+    const stages = stagesOf([
+      line("b1", "Земляные", "Обратная засыпка траншеи", "м3", 400),
+      line("b2", "Земляные", "Разработка грунта траншеи", "м3", 1800),
+      line("b3", "Труба", "Укладка трубы", "м", 300),
+      line("b4", "Труба", "Гидроиспытание трубопровода", "м", 300),
+    ]);
+    const fill = byName(stages, "Обратная засыпка");
+    const cut = byName(stages, "Разработка");
+    const pipe = byName(stages, "Укладка");
+    const test = byName(stages, "Гидроиспытание");
+    expect(fill.start > cut.end).toBe(true);
+    expect(fill.start > test.end).toBe(true);
+    expect(test.start > pipe.end).toBe(true);
+    expect(fill.dependencyType).toBe("FS");
+    expect(workTypeHint("Монтаж металлических конструкций: с земли")).toBe("install");
+    expect(workTypeHint("Бурение скважин под сваи")).toBe("drilling");
+    expect(workTypeHint("Устройство буронабивных свай")).toBe("piles");
+  });
+
+  it("formwork is installed before concrete on a building estimate", () => {
+    const stages = stagesOf([
+      line("f1", "Каркас", "Бетонирование плиты перекрытия", "м3", 40),
+      line("f2", "Каркас", "Монтаж опалубки плиты", "м2", 200),
+      line("f3", "Каркас", "Армирование плиты", "т", 6),
+    ]);
+    const pour = byName(stages, "Бетонирование");
+    const form = byName(stages, "опалубки");
+    expect(pour.start > form.end).toBe(true);
+    expect(pour.dependencyType).toBe("FS");
     expectHonestPlan(stages);
   });
 });

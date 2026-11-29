@@ -3280,6 +3280,9 @@ export function upgradeCalculationToOfficialLogic(actorId: string, calculationId
  * upgraded in the same click. GPR duration comes from output, not an even TZ split.
  */
 export function makeOfficialCalculationAndSchedule(actorId: string, procurementId: string) {
+  const actor = readAppData().users.find((user) => user.id === actorId);
+  if (!actor || actor.blocked) throw new Error("Пользователь не найден");
+  assertGprWrite(actor);
   sendProcurementToCalculation(actorId, procurementId);
   const snapshot = readAppData();
   const procurement = snapshot.procurements.find((item) => item.id === procurementId);
