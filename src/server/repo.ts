@@ -3274,10 +3274,14 @@ export function recalculateGprSchedule(actorId: string, scheduleId: string) {
     const draft = data.calculations.find((item) => item.id === schedule.calculationId && item.kind !== "customer_original");
     const now = new Date().toISOString();
     const period = procurement ? procurementScheduleWindow(data, procurement, now.slice(0, 10)) : schedule.deadline;
+    const org = data.organizations.find((item) => item.id === schedule.orgId);
+    const profileCalendar = calendarForNewSchedule(resolveTenderLogicSettings(org).shiftProfile);
+    const calendar = profileCalendar ?? schedule.calendar;
+    if (profileCalendar) schedule.calendar = profileCalendar;
     const hints = procurement ? normHoursFromProcurementFiles(data, procurement.id, draft?.positions ?? []) : [];
-    const derived = draft ? buildDraftStagesFromEstimate(draft.positions ?? [], now, period ?? null, schedule.calendar, hints) : [];
+    const derived = draft ? buildDraftStagesFromEstimate(draft.positions ?? [], now, period ?? null, calendar, hints) : [];
     const rebuilt = derived.length ? mergeGprManualEdits(derived, schedule.stages) : schedule.stages.map((stage) => ({ ...stage }));
-    schedule.stages = repositionByDependencies(rebuilt, schedule.calendar?.weekendDays ?? []).map((stage, index) => ({
+    schedule.stages = repositionByDependencies(rebuilt, calendar?.weekendDays ?? []).map((stage, index) => ({
       ...stage,
       sequence: index + 1,
       createdBy: stage.createdBy ?? actorId,
