@@ -67,6 +67,19 @@ export function readUpload(storedPath: string): Buffer | null {
   return fs.readFileSync(absolute);
 }
 
+export async function readUploadAsync(storedPath: string): Promise<Buffer | null> {
+  const absolute = resolveUploadPath(storedPath);
+  if (!absolute) return null;
+  try {
+    const stat = await fs.promises.stat(/*turbopackIgnore: true*/ absolute);
+    if (!stat.isFile()) return null;
+    return await fs.promises.readFile(/*turbopackIgnore: true*/ absolute);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} Б`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;

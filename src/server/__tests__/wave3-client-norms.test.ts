@@ -234,10 +234,10 @@ describe("wave 3 client reference catalogs", () => {
     const kept = readAppData().calculations.find((item) => item.id === draft.id)!;
     expect(kept.costSummary).toMatchObject({ C0: 12345.67, priceExVat: 17000, method: "sentinel-not-from-norms" });
     expect(JSON.stringify(readAppData().directories.map((item) => [item.id, item.type, item.rows.length, item.current]))).toBe(beforeDirectories);
-    expect(healthSnapshot().schemaVersion).toBe("22");
+    expect(healthSnapshot().schemaVersion).toBe("23");
   });
 
-  it("keeps a saved total when the schema moves from 21 to 22", () => {
+  it("keeps a saved total when the schema moves from 21 to 23", () => {
     const created = createManualProcurement("u-ruk", { title: "Схема 21", region: "Ямал" });
     sendProcurementToCalculation("u-ruk", created.id);
     const draft = readAppData().calculations.find((item) => item.procurementId === created.id && item.kind === "resource_draft")!;
@@ -269,7 +269,7 @@ describe("wave 3 client reference catalogs", () => {
     closeDb();
     ensureReady();
     const migrated = readAppData().calculations.find((item) => item.id === draft.id)!;
-    expect(healthSnapshot().schemaVersion).toBe("22");
+    expect(healthSnapshot().schemaVersion).toBe("23");
     expect(migrated.costSummary?.C0).toBe(999.01);
     expect(migrated.costSummary?.priceExVat).toBe(999.01);
     expect(migrated.participateDecision).toBe("uchastvovat");

@@ -3,10 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runUploadQueue, uploadBatchLabel } from "@/lib/upload-queue";
 import { createSession } from "@/server/auth";
 import { config } from "@/server/config";
-import { closeDb, ensureReady, readAppData } from "@/server/db";
+import { closeDb, ensureReady, listJobs, readAppData } from "@/server/db";
 import { analyzeUpload } from "@/server/grand-smeta";
 import { createManualProcurement } from "@/server/repo";
 import { detectArchiveFormat } from "@/server/safe-archive";
+import { processNextDocumentOcrJob } from "@/server/document-ocr-worker";
+import { resetOcrProvider, setOcrProvider, type OcrProvider } from "@/server/ocr";
 import "./setup";
 
 async function zipBytes(entries: Array<{ name: string; data: Buffer | string }>): Promise<Buffer> {
@@ -28,17 +30,17 @@ async function postFile(procurementId: string, name: string, bytes: Buffer, fiel
   }));
 }
 
-describe("upload does not call a model, and .gsfx stays one document", () => {
+describe("upload AI stays off unless configured, and .gsfx stays one document", () => {
   beforeEach(() => {
     closeDb();
     ensureReady();
   });
 
-  it("does not call the network while saving a file, even if upload AI is switched on", async () => {
+  it("does not call the network when upload AI is disabled, regardless of the multipart field", async () => {
     const previousKey = config.openRouterKey;
     const previousFlag = config.openRouterOnUpload;
     config.openRouterKey = "sk-test";
-    config.openRouterOnUpload = true;
+    config.openRouterOnUpload = false;
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
     try {
       const created = createManualProcurement("u-ruk", { title: "Без модели", region: "Ямал" });
@@ -53,6 +55,103 @@ describe("upload does not call a model, and .gsfx stays one document", () => {
       fetchSpy.mockRestore();
       config.openRouterKey = previousKey;
       config.openRouterOnUpload = previousFlag;
+    }
+  });
+
+  it("queues scan OCR after upload and runs it off the request path", async () => {
+    const previousOcrOnUpload = config.ocrOnUpload;
+    const previousOpenRouterOnUpload = config.openRouterOnUpload;
+    config.ocrOnUpload = true;
+    config.openRouterOnUpload = false;
+    const provider: OcrProvider = {
+      id: "test",
+      async extractText(input) {
+        return input.heavyOcr
+          ? {
+              status: "ok",
+              text: "Смета на ремонт. Строка работы, количество 12, единица м2.",
+              pages: ["Смета на ремонт. Строка работы, количество 12, единица м2."],
+              pageCount: 1,
+              provider: "test",
+              reason: "Тестовый OCR",
+            }
+          : {
+              status: "empty",
+              text: null,
+              pageCount: 1,
+              provider: "test",
+              reason: "Текстовый слой пуст.",
+            };
+      },
+    };
+    setOcrProvider(provider);
+    try {
+      const created = createManualProcurement("u-ruk", { title: "Скан", region: "Ямал" });
+      const response = await postFile(created.id, "scan.pdf", Buffer.from("%PDF-test"));
+      expect(response.status).toBe(200);
+      const queuedDocument = readAppData().documents.find(
+        (document) => document.procurementId === created.id,
+      );
+      expect(queuedDocument?.status).toBe("v_rabote");
+      expect(listJobs(20).some((job) => job.type === "document_ocr" && job.status === "pending")).toBe(true);
+
+      await expect(processNextDocumentOcrJob()).resolves.toBe(true);
+
+      const processedDocument = readAppData().documents.find(
+        (document) => document.id === queuedDocument?.id,
+      );
+      expect(processedDocument?.citations.length).toBeGreaterThan(0);
+      expect(listJobs(20).some((job) => job.type === "document_ocr" && job.status === "done")).toBe(true);
+
+      const archiveProcurement = createManualProcurement("u-ruk", { title: "Архив со сканом", region: "Ямал" });
+      const packed = await zipBytes([{ name: "scan.pdf", data: "%PDF-test" }]);
+      const archiveResponse = await postFile(archiveProcurement.id, "пакет.zip", packed);
+      expect(archiveResponse.status).toBe(200);
+      const archiveScan = readAppData().documents.find(
+        (document) => document.procurementId === archiveProcurement.id && document.fileName === "scan.pdf",
+      );
+      expect(archiveScan?.status).toBe("v_rabote");
+      await expect(processNextDocumentOcrJob()).resolves.toBe(true);
+      expect(readAppData().documents.find((document) => document.id === archiveScan?.id)?.citations.length).toBeGreaterThan(0);
+    } finally {
+      config.ocrOnUpload = previousOcrOnUpload;
+      config.openRouterOnUpload = previousOpenRouterOnUpload;
+      resetOcrProvider();
+    }
+  });
+
+  it("marks the scan and queue job as failed when background OCR returns no text", async () => {
+    const previousOcrOnUpload = config.ocrOnUpload;
+    const previousOpenRouterOnUpload = config.openRouterOnUpload;
+    config.ocrOnUpload = true;
+    config.openRouterOnUpload = false;
+    setOcrProvider({
+      id: "test",
+      async extractText(input) {
+        return {
+          status: "empty",
+          text: null,
+          pageCount: 1,
+          provider: "test",
+          reason: input.heavyOcr ? "Скан не читается" : "Фоновый OCR ожидает обработки",
+        };
+      },
+    });
+    try {
+      const created = createManualProcurement("u-ruk", { title: "Пустой скан", region: "Ямал" });
+      const response = await postFile(created.id, "empty-scan.pdf", Buffer.from("%PDF-test"));
+      expect(response.status).toBe(200);
+      const document = readAppData().documents.find((item) => item.procurementId === created.id);
+
+      await expect(processNextDocumentOcrJob()).resolves.toBe(true);
+
+      const failedDocument = readAppData().documents.find((item) => item.id === document?.id);
+      expect(failedDocument?.extractionErrors?.join(" ")).toMatch(/OCR: Скан не читается/);
+      expect(listJobs(20).some((job) => job.type === "document_ocr" && job.status === "error")).toBe(true);
+    } finally {
+      config.ocrOnUpload = previousOcrOnUpload;
+      config.openRouterOnUpload = previousOpenRouterOnUpload;
+      resetOcrProvider();
     }
   });
 

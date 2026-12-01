@@ -2,6 +2,7 @@ import { config } from "@/server/config";
 import { ensureReady } from "@/server/db";
 import { runProcurementSync } from "@/server/jobs";
 import { procurementSourceStatus } from "@/server/procurement-source";
+import { startDocumentOcrWorker } from "@/server/document-ocr-worker";
 
 declare global {
   var __tkSchedulerStarted: boolean | undefined;
@@ -11,6 +12,17 @@ const SYSTEM_ACTOR = "u-super";
 
 export function startBackgroundJobs() {
   if (globalThis.__tkSchedulerStarted) return;
+  globalThis.__tkSchedulerStarted = true;
+
+  try {
+    ensureReady();
+  } catch (e) {
+    console.error("[истройка] DB init failed", e);
+    globalThis.__tkSchedulerStarted = false;
+    return;
+  }
+
+  startDocumentOcrWorker();
   if (config.syncIntervalMs <= 0) return;
 
   const source = procurementSourceStatus();
@@ -21,15 +33,6 @@ export function startBackgroundJobs() {
     console.log(
       `[истройка] автосинхронизация отключена: источник закупок not_configured (${source.id})`
     );
-    return;
-  }
-
-  globalThis.__tkSchedulerStarted = true;
-
-  try {
-    ensureReady();
-  } catch (e) {
-    console.error("[истройка] DB init failed", e);
     return;
   }
 

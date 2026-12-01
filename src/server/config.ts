@@ -32,6 +32,10 @@ export const config = {
   openRouterOnUpload:
     process.env.OPENROUTER_ON_UPLOAD === "1" ||
     process.env.OPENROUTER_ON_UPLOAD === "true",
+  /** Queue local OCR for scanned uploads; off by default. */
+  ocrOnUpload:
+    process.env.OCR_ON_UPLOAD === "1" ||
+    process.env.OCR_ON_UPLOAD === "true",
   /** Max multipart upload size (bytes). Default 25 MiB. */
   maxUploadBytes: Number(process.env.MAX_UPLOAD_BYTES ?? DEFAULT_MAX_UPLOAD_BYTES),
   /** Soft timeout budget for document analysis (ms). */

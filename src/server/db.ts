@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import {
@@ -32,8 +33,9 @@ import { ensureClientNormCatalogs } from "@/server/client-norms";
  * recompute, rewrite positions, or touch customer_original.
  * 22: client reference catalogs live in their own tables. Moving 21 → 22 does
  * not rewrite the blob, so saved calculations, directories and GPR stay.
+ * 23: durable queue for background OCR. The app blob is not rewritten.
  */
-const SCHEMA_VERSION = "22";
+const SCHEMA_VERSION = "23";
 
 declare global {
   var __tkDb: DatabaseSync | undefined;
@@ -48,6 +50,7 @@ function ensureDir() {
 
 export function getDb(): DatabaseSync {
   if (globalThis.__tkDb) {
+    ensureDocumentOcrQueueTable(globalThis.__tkDb);
     const version = metaGet(globalThis.__tkDb, "schema_version") ?? "1";
     if (version !== SCHEMA_VERSION) migrate(globalThis.__tkDb);
     return globalThis.__tkDb;
@@ -88,16 +91,35 @@ export function getDb(): DatabaseSync {
       finished_at TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at DESC);
-
     CREATE TABLE IF NOT EXISTS app_blob (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       payload TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
   `);
+  ensureDocumentOcrQueueTable(db);
   globalThis.__tkDb = db;
   migrate(db);
   return db;
+}
+
+function ensureDocumentOcrQueueTable(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS document_ocr_queue (
+      document_id TEXT PRIMARY KEY,
+      procurement_id TEXT NOT NULL,
+      actor_id TEXT NOT NULL,
+      job_id TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      lease_expires_at TEXT,
+      last_error TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_document_ocr_queue_status
+      ON document_ocr_queue(status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_document_ocr_queue_procurement
+      ON document_ocr_queue(procurement_id, status);
+  `);
 }
 
 function metaGet(db: DatabaseSync, key: string): string | undefined {
@@ -570,6 +592,134 @@ export function insertJob(job: {
       job.createdAt,
       job.finishedAt ?? null
     );
+}
+
+export function enqueueDocumentOcrJob(input: {
+  documentId: string;
+  procurementId: string;
+  actorId: string;
+}): string | null {
+  const db = getDb();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+      const existing = db.prepare(
+        "SELECT job_id, status FROM document_ocr_queue WHERE document_id = ?"
+      ).get(input.documentId) as { job_id: string; status: string } | undefined;
+      if (existing?.status === "pending" || existing?.status === "running") {
+        db.exec("COMMIT");
+        return existing.job_id;
+    }
+      if (existing?.status === "done") {
+        db.exec("COMMIT");
+        return null;
+      }
+
+      const jobId = `job-ocr-${randomUUID()}`;
+      const createdAt = new Date().toISOString();
+      if (existing) {
+        db.prepare(`
+          UPDATE document_ocr_queue
+          SET job_id = ?, status = 'pending', created_at = ?, lease_expires_at = NULL, last_error = NULL
+          WHERE document_id = ?
+        `).run(jobId, createdAt, input.documentId);
+      } else {
+        db.prepare(`
+          INSERT INTO document_ocr_queue
+            (document_id, procurement_id, actor_id, job_id, status, created_at)
+          VALUES (?, ?, ?, ?, 'pending', ?)
+        `).run(input.documentId, input.procurementId, input.actorId, jobId, createdAt);
+      }
+      db.prepare(`
+        INSERT INTO jobs (id, type, status, detail, created_at, finished_at)
+        VALUES (?, 'document_ocr', 'pending', ?, ?, NULL)
+      `).run(jobId, "Распознавание скана поставлено в очередь", createdAt);
+      db.exec("COMMIT");
+      return jobId;
+  } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+  }
+}
+
+export function claimNextDocumentOcrJob(): {
+    documentId: string;
+    procurementId: string;
+    actorId: string;
+    jobId: string;
+} | null {
+  const now = new Date();
+  const leaseExpiresAt = new Date(now.getTime() + 30 * 60 * 1000).toISOString();
+  const job = getDb().prepare(`
+      UPDATE document_ocr_queue
+      SET status = 'running', lease_expires_at = ?, last_error = NULL
+      WHERE document_id = (
+        SELECT document_id
+        FROM document_ocr_queue
+        WHERE status = 'pending'
+           OR (status = 'running' AND lease_expires_at < ?)
+        ORDER BY created_at
+        LIMIT 1
+      )
+      RETURNING document_id, procurement_id, actor_id, job_id
+  `).get(leaseExpiresAt, now.toISOString()) as {
+    document_id: string;
+    procurement_id: string;
+    actor_id: string;
+    job_id: string;
+  } | undefined;
+  if (!job) return null;
+
+  updateJob(job.job_id, {
+    status: "running",
+    detail: "Распознавание скана выполняется в фоне",
+  });
+  return {
+    documentId: job.document_id,
+    procurementId: job.procurement_id,
+    actorId: job.actor_id,
+    jobId: job.job_id,
+  };
+}
+
+export function renewDocumentOcrJobLease(documentId: string): void {
+  const leaseExpiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+  getDb().prepare(`
+      UPDATE document_ocr_queue
+      SET lease_expires_at = ?
+      WHERE document_id = ? AND status = 'running'
+  `).run(leaseExpiresAt, documentId);
+}
+
+export function finishDocumentOcrJob(
+    documentId: string,
+    result: { status: "done" | "error"; detail: string; error?: string }
+): void {
+  const db = getDb();
+  const job = db.prepare(
+    "SELECT job_id FROM document_ocr_queue WHERE document_id = ?"
+  ).get(documentId) as { job_id: string } | undefined;
+  if (!job) return;
+
+  db.prepare(`
+      UPDATE document_ocr_queue
+      SET status = ?, lease_expires_at = NULL, last_error = ?
+      WHERE document_id = ?
+  `).run(result.status, result.error ?? null, documentId);
+  updateJob(job.job_id, {
+    status: result.status,
+    detail: result.detail,
+    finishedAt: new Date().toISOString(),
+  });
+}
+
+export function hasPendingDocumentOcrJobs(procurementId: string): boolean {
+  const row = getDb().prepare(`
+      SELECT 1
+      FROM document_ocr_queue
+      WHERE procurement_id = ? AND status IN ('pending', 'running')
+      LIMIT 1
+  `).get(procurementId);
+  return Boolean(row);
 }
 
 export function updateJob(
