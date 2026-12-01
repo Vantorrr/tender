@@ -108,7 +108,7 @@ export default function DocumentDetailPage() {
 
   const author = (id: string) =>
     data.users.find((u) => u.id === id)?.name ?? id;
-  const displayCitations = readableCitations(doc.citations.filter((citation) => citation.confidence !== "ocr" && citation.sourceVersion !== "ocr-extract"));
+  const displayCitations = readableCitations(doc.citations);
   const linkedProcurement = data.procurements.find((item) => item.id === doc.procurementId);
   const linkedCalc = data.calculations.find((item) => item.id === linkedProcurement?.calculationId);
   const note = presentAnalyticalNote(doc.analyticalNote, calcMemoState(linkedCalc));
