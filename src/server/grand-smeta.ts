@@ -1248,7 +1248,7 @@ async function analyzeGenericWorkbook(fileName: string, buf: Buffer): Promise<Up
         const find = (pattern: RegExp) => cells.find((cell, index) => pattern.test(normalized[index]))?.col;
         const name = find(/материал\s*\/\s*конструкц/) ?? find(/наименование\s*(работ|материал|ресурс)?/);
         const quantity = find(/кол-во\s*для\s*цены|колич|объем|объём|quantity|qty/);
-        const unit = find(/ед\.\s*цены|единиц|^ед\.?$|unit/);
+        const unit = find(/ед\.\s*(?:изм\.?|цены)?$|единиц|^ед\.?$|unit/);
         const rate = find(/цена\s*за\s*ед|ставка|тариф|price|rate/);
         const code = find(/код\s*вор|шифр|^код$|code/);
         const preferredMaterials = ws.name.trim().toLocaleLowerCase("ru-RU") === "материалы" &&

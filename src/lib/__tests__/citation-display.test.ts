@@ -24,6 +24,12 @@ describe("readable source citations", () => {
     expect(submissionDeadlineFromCitations([citation("Срок подачи предложения")])).toBeNull();
   });
 
+  it("extracts deadline and time when the notice puts the time before the date", () => {
+    expect(submissionDeadlineFromCitations([
+      citation("Дата и время окончания срока подачи заявок: 10:00 ч. (время московское) 21.09.2026."),
+    ])).toBe("21.09.2026, 10:00");
+  });
+
   it("strips estimate shifres in the short view and preserves a readable item", () => {
     const item = citation("ФЕРм-08-02-369 Монтаж кабеля — 120 м");
     expect(citationTextForDisplay(item)).toBe("Монтаж кабеля — 120 м");
