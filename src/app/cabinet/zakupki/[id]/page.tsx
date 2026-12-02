@@ -539,7 +539,9 @@ export default function ZakupkaDetailPage() {
   const documentRegion = docs.map((document) => meaningfulMetadata(document.analysis?.region)).find(Boolean);
   const sourceRegion = meaningfulMetadata(procurement.region) || documentRegion || regionFromCitations(analytics?.citations ?? []);
   const sourceZone = docs.map((document) => meaningfulMetadata(document.analysis?.zone)).find(Boolean);
-  const sourceDeadline = submissionDeadlineFromCitations(analytics?.citations ?? []);
+  const sourceDeadline = submissionDeadlineFromCitations(
+    docs.flatMap((document) => document.citations ?? []),
+  );
   const cardDeadline = procurement.deadline && Number.isFinite(new Date(procurement.deadline).getTime())
     ? formatDateTime(procurement.deadline)
     : sourceDeadline ? `${sourceDeadline} · из документа` : "Не найден в карточке и документах";
