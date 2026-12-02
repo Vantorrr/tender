@@ -23,7 +23,7 @@ import { api, downloadUrl, getClientToken } from "@/lib/api";
 import { DocumentWebPreview } from "@/components/document-web-preview";
 import { visibleProcurementSource } from "@/lib/display";
 import { formatDate, formatDateTime, formatMoney, formatNumber, formatQuantity, needByPhrase, roundQuantity, sameRoundedQuantity } from "@/lib/format";
-import { citationTopicLabel, isShownConfirmation, readableCitations, regionFromCitations, submissionDeadlineFromCitations } from "@/lib/citation-display";
+import { citationTopicLabel, isShownConfirmation, readableCitations, regionFromCitations, submissionDeadlineFromCitations, withDocumentSubmissionDeadline } from "@/lib/citation-display";
 import { SUMMARY_FRESH, SUMMARY_UNCHANGED } from "@/lib/summary-notice";
 import { calcMemoState, citationHref, costIsPartial, costIsUncalculated, draftCostPhrase, honestReadinessText, moneyRu, rowCountNominative } from "@/lib/wave23";
 import { COMMITTEE_UNSET, buildCommitteeSnapshot, committeeValueText, nmckAtOrBelowCostWarning, positionFeedsOfficialCost } from "@/lib/tender-logic-settings";
@@ -497,7 +497,15 @@ export default function ZakupkaDetailPage() {
 
   const analytics = procurement.analytics;
   const memoState = calcMemoState(calc);
-  const shownSummary = analytics ? honestReadinessText(analytics.summary, memoState) : "";
+  const sourceDeadline = submissionDeadlineFromCitations(
+    docs.flatMap((document) => document.citations ?? []),
+  );
+  const shownSummary = analytics
+    ? withDocumentSubmissionDeadline(
+      honestReadinessText(analytics.summary, memoState),
+      sourceDeadline,
+    )
+    : "";
   const checkItems = visibleCheckItems(documentGaps, docs);
   const overviewCitations = analytics?.citations?.length ? analytics.citations : docs.flatMap((document) => document.citations ?? []);
   const overviewBlocks = analytics || docs.length > 0 ? filledOverviewBlocks({
@@ -539,9 +547,6 @@ export default function ZakupkaDetailPage() {
   const documentRegion = docs.map((document) => meaningfulMetadata(document.analysis?.region)).find(Boolean);
   const sourceRegion = meaningfulMetadata(procurement.region) || documentRegion || regionFromCitations(analytics?.citations ?? []);
   const sourceZone = docs.map((document) => meaningfulMetadata(document.analysis?.zone)).find(Boolean);
-  const sourceDeadline = submissionDeadlineFromCitations(
-    docs.flatMap((document) => document.citations ?? []),
-  );
   const cardDeadline = procurement.deadline && Number.isFinite(new Date(procurement.deadline).getTime())
     ? formatDateTime(procurement.deadline)
     : sourceDeadline ? `${sourceDeadline} · из документа` : "Не найден в карточке и документах";

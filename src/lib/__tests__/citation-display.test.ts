@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { citationTextForDisplay, readableCitations, regionFromCitations, submissionDeadlineFromCitations } from "@/lib/citation-display";
+import { citationTextForDisplay, readableCitations, regionFromCitations, submissionDeadlineFromCitations, withDocumentSubmissionDeadline } from "@/lib/citation-display";
 import type { Citation } from "@/lib/types";
 
 const citation = (text: string, confidence: Citation["confidence"] = "confirmed"): Citation => ({
@@ -77,6 +77,14 @@ describe("readable source citations", () => {
       amendmentTwo,
       amendmentTwoDate,
     ])).toBe("21.09.2026, 10:00");
+  });
+
+  it("replaces a stale missing-deadline note without removing adjacent package facts", () => {
+    const summary = "Закупка: T02. Срок подачи: не найден в загруженных документах.\nПакет: 26 документов.";
+    expect(withDocumentSubmissionDeadline(summary, "21.09.2026, 10:00")).toBe(
+      "Закупка: T02. Срок подачи: 21.09.2026, 10:00 · из документа\nПакет: 26 документов.",
+    );
+    expect(withDocumentSubmissionDeadline(summary, null)).toBe(summary);
   });
 
   it("strips estimate shifres in the short view and preserves a readable item", () => {

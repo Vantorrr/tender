@@ -124,6 +124,14 @@ export function submissionDeadlineFromCitations(citations: Citation[]): string |
   return deadlines[0]?.value ?? null;
 }
 
+export function withDocumentSubmissionDeadline(summary: string, deadline: string | null): string {
+  if (!deadline) return summary;
+  return summary.replace(
+    /Срок подачи:.*?(?=\s+Пакет:|\n|$)/u,
+    `Срок подачи: ${deadline} · из документа`,
+  );
+}
+
 export function regionFromCitations(citations: Citation[]): string | null {
   for (const citation of citations) {
     const text = citationTextForDisplay(citation);
