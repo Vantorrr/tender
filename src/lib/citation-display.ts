@@ -90,6 +90,7 @@ export function submissionDeadlineFromCitations(citations: Citation[]): string |
   const date = String.raw`(?:\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+\d{4})`;
   const trigger = /(?:срок\s+подачи(?:\s+(?:заявки|предложения))?|окончани[ея]\s+(?:срока\s+)?(?:подачи|при[её]ма)(?:\s+(?:заявок|предложений))?|подать\s+предложение)/iu;
   const texts = citations.map(citationTextForDisplay);
+  const deadlines: Array<{ value: string; sourceFile: string; amendment: number | null }> = [];
   for (let index = 0; index < citations.length; index += 1) {
     const text = texts[index];
     if (!text) continue;
@@ -107,9 +108,20 @@ export function submissionDeadlineFromCitations(citations: Citation[]): string |
     const dateMatch = deadlineClause.match(new RegExp(date, "iu"));
     if (!dateMatch) continue;
     const time = deadlineClause.match(/\b(\d{1,2}:\d{2})\b/u)?.[1];
-    return `${dateMatch[0]}${time ? `, ${time}` : ""}`;
+    const amendmentMatch = citations[index].sourceFile.match(/изменени[ея][^0-9]{0,20}(\d+)/iu);
+    deadlines.push({
+      value: `${dateMatch[0]}${time ? `, ${time}` : ""}`,
+      sourceFile: citations[index].sourceFile,
+      amendment: amendmentMatch ? Number(amendmentMatch[1]) : null,
+    });
   }
-  return null;
+  const amended = deadlines.filter((deadline) => deadline.amendment != null);
+  if (amended.length) {
+    return amended.reduce((latest, candidate) =>
+      candidate.amendment! > latest.amendment! ? candidate : latest
+    ).value;
+  }
+  return deadlines[0]?.value ?? null;
 }
 
 export function regionFromCitations(citations: Citation[]): string | null {

@@ -50,6 +50,35 @@ describe("readable source citations", () => {
     ])).toBeNull();
   });
 
+  it("prefers the deadline in the highest-numbered amendment", () => {
+    const original = {
+      ...citation("Дата и время окончания срока подачи заявок: 28.09.2026 в 10:00"),
+      sourceFile: "Документация.pdf",
+    };
+    const amendmentOne = {
+      ...citation("Дата и время окончания срока подачи заявок: 10:00 ч. 11.09.2026"),
+      sourceFile: "Изменения_№_1.pdf",
+    };
+    const amendmentTwo = {
+      ...citation("Дата и время окончания срока подачи заявок: 10:00 ч"),
+      sourceFile: "Изменения_№_2.pdf",
+      page: 2,
+      confidence: "ocr" as const,
+    };
+    const amendmentTwoDate = {
+      ...citation("(время московское) 21.09.2026"),
+      sourceFile: amendmentTwo.sourceFile,
+      page: 2,
+      confidence: "ocr" as const,
+    };
+    expect(submissionDeadlineFromCitations([
+      original,
+      amendmentOne,
+      amendmentTwo,
+      amendmentTwoDate,
+    ])).toBe("21.09.2026, 10:00");
+  });
+
   it("strips estimate shifres in the short view and preserves a readable item", () => {
     const item = citation("ФЕРм-08-02-369 Монтаж кабеля — 120 м");
     expect(citationTextForDisplay(item)).toBe("Монтаж кабеля — 120 м");
