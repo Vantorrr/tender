@@ -1204,7 +1204,7 @@ export default function ZakupkaDetailPage() {
                 <div>
                   <dt className="text-[var(--tk-muted)]">Срок подачи</dt>
                   <dd className="font-semibold">
-                    {formatDateTime(procurement.deadline)}
+                    {cardDeadline}
                   </dd>
                 </div>
                 <div>
