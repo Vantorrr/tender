@@ -123,6 +123,15 @@ describe("readable source citations", () => {
     ])).toBeNull();
   });
 
+  it("does not mistake conditional or open-ended price thresholds for the tender's NMCK", () => {
+    expect(nmckFromCitations([
+      citation("Независимая гарантия, обеспечивающая исполнение всех обязательств по Договору, кроме обязательств по возврату аванса (применимо, если начальная (максимальная) цена Договора составляет 200 млн руб. и более). Не менее 1 (одного) миллиарда рублей."),
+    ])).toBeNull();
+    expect(nmckFromCitations([
+      citation("НМЦК составляет не менее 200 млн руб."),
+    ])).toBeNull();
+  });
+
   it("strips estimate shifres in the short view and preserves a readable item", () => {
     const item = citation("ФЕРм-08-02-369 Монтаж кабеля — 120 м");
     expect(citationTextForDisplay(item)).toBe("Монтаж кабеля — 120 м");

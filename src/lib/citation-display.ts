@@ -202,6 +202,14 @@ export function nmckFromCitations(citations: Citation[]): {
     const amount = amountPattern.exec(tail);
     if (!amount) continue;
 
+    const amountStart = label.index + label[0].length + amount.index;
+    const amountEnd = amountStart + amount[0].length;
+    const beforeAmount = citation.text.slice(Math.max(0, amountStart - 180), amountStart);
+    const afterAmount = citation.text.slice(amountEnd, amountEnd + 48);
+    const isThreshold = /(?:^|[\s(])(?:не\s+менее|не\s+более|свыше|от)\s*$/iu.test(beforeAmount)
+      || /^\s*(?:(?:и|или)\s+более|свыше|не\s+менее|не\s+более)/iu.test(afterAmount);
+    if (isThreshold) continue;
+
     const number = Number(amount[1]!.replace(/[ \u00a0\u202f]/g, "").replace(",", "."));
     if (!Number.isFinite(number)) continue;
     const unit = (amount[2] ?? "").toLocaleLowerCase("ru-RU");
