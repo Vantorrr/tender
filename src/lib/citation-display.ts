@@ -89,15 +89,24 @@ export function readableCitations(citations: Citation[]): Array<Citation & { dis
 export function submissionDeadlineFromCitations(citations: Citation[]): string | null {
   const date = String.raw`(?:\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+\d{4})`;
   const trigger = /(?:срок\s+подачи(?:\s+(?:заявки|предложения))?|окончани[ея]\s+(?:срока\s+)?(?:подачи|при[её]ма)(?:\s+(?:заявок|предложений))?|подать\s+предложение)/iu;
-  for (const citation of citations) {
-    const text = citationTextForDisplay(citation);
+  const texts = citations.map(citationTextForDisplay);
+  for (let index = 0; index < citations.length; index += 1) {
+    const text = texts[index];
     if (!text) continue;
-    const start = text.search(trigger);
+    let clause = text;
+    for (let next = index + 1; next < citations.length && clause.length < 360; next += 1) {
+      const current = citations[index];
+      const following = citations[next];
+      if (current.sourceFile !== following.sourceFile || current.page !== following.page) break;
+      if (current.paragraph != null && following.paragraph != null && current.paragraph !== following.paragraph) break;
+      clause += ` ${texts[next] ?? ""}`;
+    }
+    const start = clause.search(trigger);
     if (start < 0) continue;
-    const clause = text.slice(start).split(/\r?\n/u, 1)[0].slice(0, 180);
-    const dateMatch = clause.match(new RegExp(date, "iu"));
+    const deadlineClause = clause.slice(start).split(/\r?\n/u, 1)[0].slice(0, 360);
+    const dateMatch = deadlineClause.match(new RegExp(date, "iu"));
     if (!dateMatch) continue;
-    const time = clause.match(/\b(\d{1,2}:\d{2})\b/u)?.[1];
+    const time = deadlineClause.match(/\b(\d{1,2}:\d{2})\b/u)?.[1];
     return `${dateMatch[0]}${time ? `, ${time}` : ""}`;
   }
   return null;

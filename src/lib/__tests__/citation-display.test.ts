@@ -30,6 +30,26 @@ describe("readable source citations", () => {
     ])).toBe("21.09.2026, 10:00");
   });
 
+  it("joins adjacent OCR fragments from the same page to recover split deadlines", () => {
+    const first = {
+      ...citation("Часть 10 документации изложить в редакции: Дата и время окончания срока подачи заявок: 10:00 ч"),
+      sourceFile: "Изменения_№_2.pdf",
+      page: 2,
+      confidence: "ocr" as const,
+    };
+    const second = {
+      ...citation("(время московское) 21.09.2026"),
+      sourceFile: first.sourceFile,
+      page: first.page,
+      confidence: "ocr" as const,
+    };
+    expect(submissionDeadlineFromCitations([first, second])).toBe("21.09.2026, 10:00");
+    expect(submissionDeadlineFromCitations([
+      first,
+      { ...second, sourceFile: "another.pdf" },
+    ])).toBeNull();
+  });
+
   it("strips estimate shifres in the short view and preserves a readable item", () => {
     const item = citation("ФЕРм-08-02-369 Монтаж кабеля — 120 м");
     expect(citationTextForDisplay(item)).toBe("Монтаж кабеля — 120 м");
