@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DocumentItem, Procurement } from "@/lib/types";
-import { buildProjectAnalytics } from "@/lib/project-analytics";
+import { buildProjectAnalytics, insufficientReadinessReason } from "@/lib/project-analytics";
 
 const procurement = {
   id: "p-analytics",
@@ -43,6 +43,44 @@ function document(id: string, fileName: string, category: DocumentItem["category
 }
 
 describe("procurement analytics coverage", () => {
+  it("explains the concrete blockers behind an insufficient decision", () => {
+    expect(insufficientReadinessReason({
+      recommendation: "insufficient_data",
+      nmck: null,
+      cost: null,
+      missingRates: 7,
+      economicsComplete: false,
+      profit: null,
+      deadlineExpired: true,
+      missingInputs: [
+        "смета заказчика не приложена — сравнение с её расценками невозможно",
+        "документ «Проект договора.docx» не дал проверяемых выдержек",
+      ],
+    })).toBe("Причина: срок подачи истёк; НМЦК не заполнена в карточке; нет ставок компании для 7 строк; документ «Проект договора.docx» не дал проверяемых выдержек.");
+  });
+
+  it("does not show an insufficient-data reason for other recommendations", () => {
+    expect(insufficientReadinessReason({
+      recommendation: "participate",
+      nmck: null,
+      cost: null,
+      missingRates: 0,
+      missingInputs: [],
+    })).toBeNull();
+  });
+
+  it("keeps the readiness gate closed when NMCK is sourced but company rates are missing", () => {
+    expect(insufficientReadinessReason({
+      recommendation: "insufficient_data",
+      nmck: 38_538_213.9,
+      cost: null,
+      missingRates: 7,
+      economicsComplete: false,
+      profit: null,
+      missingInputs: [],
+    })).toBe("Причина: нет ставок компании для 7 строк.");
+  });
+
   it("does not block a complete package only because the customer's estimate is absent", () => {
     const analytics = buildProjectAnalytics(procurement, [
       document("contract", "Проект договора.pdf", "contract"),
