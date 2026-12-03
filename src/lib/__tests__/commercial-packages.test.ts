@@ -7,6 +7,7 @@ import {
   applyLeverToStored,
   deadlineView,
   durationDaysFromOutput,
+  durationFromStored,
   endAfterWorkingDays,
   formulaAfterVolumeChange,
   gesnHoursHint,
@@ -440,6 +441,19 @@ describe("commercial package duration", () => {
     expect(concrete.note).toMatch(/Производительность не пересчитана/);
     expect(concrete.note).toMatch(/ЗТм к чел.-ч не прибавлены/);
     expect(concrete.benchmarkCrew.find((line) => line.role === "Бетонщики")?.count).toBe(4);
+    const earth = planCommercialStage({
+      workName: "Разработка грунта экскаватором",
+      unit: "м3",
+      volume: 100,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: { labor: 318.91, machine: 20 },
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(earth.durationDays).toBe(Math.ceil(318.91 / (2 * 11 * 2)));
+    expect(earth.mechanismCount).toBe(2);
+    expect(durationFromStored(earth)).toBe(earth.durationDays);
     const unknown = planCommercialStage({
       workName: "Огнезащитная обработка",
       unit: "м2",

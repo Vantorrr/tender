@@ -273,6 +273,28 @@ describe("form 4 local estimate", () => {
     expect(text).toMatch(/расхождение сверки 0/);
   });
 
+  it("keeps a mechanical cipher and does not treat a name that starts like one as a code", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("ЛСР");
+    put(ws, 1, [[1, "Форма 4я"], [2, "ЛОКАЛЬНАЯ СМЕТА № 7"]]);
+    put(ws, 3, [[2, "Шифр"], [3, "Объем"]]);
+    put(ws, 4, Array.from({ length: 15 }, (_, index) => [index + 1, index + 1] as [number, number]));
+    put(ws, 6, [[1, 1], [2, "ФЕРм08-02-001"], [3, "1"], [12, 800]]);
+    put(ws, 7, [[2, "Монтаж оборудования"], [3, "шт"]]);
+    put(ws, 8, [[1, 2], [2, "ТЕРм01-01-001"], [3, "2"], [12, 400]]);
+    put(ws, 9, [[2, "Прокладка кабеля"], [3, "100 м"]]);
+    put(ws, 10, [[1, 3], [2, "ГЭСНм46-01-001"], [3, "3"], [12, 300]]);
+    put(ws, 11, [[2, "Демонтаж трубопроводов"], [3, "м"]]);
+    put(ws, 12, [[1, 4], [2, "Ферма кровельная"], [3, "1"], [12, 50]]);
+    put(ws, 13, [[2, "не единица"], [3, "шт"]]);
+    const report = await inspectLsrWorkbook(Buffer.from(await wb.xlsx.writeBuffer()));
+    expect(report.positions.find((row) => row.code === "ФЕРм08-02-001")).toMatchObject({ name: "Монтаж оборудования", unit: "шт", isWorkItem: true });
+    expect(report.positions.find((row) => row.code === "ТЕРм01-01-001")).toMatchObject({ name: "Прокладка кабеля", quantity: 200 });
+    expect(report.positions.find((row) => row.code === "ГЭСНм46-01-001")).toMatchObject({ name: "Демонтаж трубопроводов" });
+    expect(report.positions.find((row) => row.name === "Ферма кровельная")).toMatchObject({ unit: "шт" });
+    expect(report.positions.some((row) => row.name === "не единица")).toBe(false);
+  });
+
   it("reads labor hours from the row under the cipher and does not add machine hours again", async () => {
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet("ЛСР");

@@ -388,7 +388,7 @@ function planFromCustomerGraph(input: {
     dailyOutput: null,
     statedLinks: 1,
     statedShifts: 1,
-    mechanismCount: machines ?? crew,
+    mechanismCount: heads,
     durationShifts: input.shifts,
     benchmarkSource: CUSTOMER_GRAPH15_SOURCE,
     benchmarkCrew: input.crewLines,

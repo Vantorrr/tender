@@ -237,7 +237,7 @@ function isItemIndex(text: string): boolean {
 }
 
 function isCipher(text: string): boolean {
-  return /^(?:фир)?(?:фссц|тссц|фсбц|фсэм|тсэм|гэсн|енир|фер|тер|ерм|ер|сц)(?:[.\-–]*\d)/iu.test(fold(text));
+  return /^(?:фир)?(?:фссц|тссц|фсбц|фсэм|тсэм|гэсн|енир|фер|тер|ерм|ер|сц)(?:мр?)?(?:[.\-–]*\d)/iu.test(fold(text));
 }
 
 function isNamedResource(text: string): boolean {
