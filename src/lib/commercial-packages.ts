@@ -340,6 +340,7 @@ function equipmentCount(crew: BenchmarkCrewLine[]): number | null {
 function planFromCustomerGraph(input: {
   labor: number;
   machine: number;
+  operator: number;
   crewLines: BenchmarkCrewLine[];
   crewSize: number | null;
   shiftHours: number;
@@ -351,12 +352,14 @@ function planFromCustomerGraph(input: {
   const machines = equipmentCount(input.crewLines);
   const mechanized = !(input.labor > 0) && input.machine > 0;
   const hours = mechanized ? input.machine : input.labor;
-  const heads = mechanized ? (machines ?? crew) : crew;
+  const heads = mechanized ? machines : crew;
   const durationDays = hours > 0 && heads ? durationDaysFromCrewHours(hours, heads, input.shiftHours, input.shifts) : null;
   const note = [
     durationDays != null ? `Длительность = ceil(${hours} ${mechanized ? "маш.-ч" : "чел.-ч"} / (${heads} × ${input.shiftHours} ч × ${input.shifts} смены)) = ${durationDays} дн.` : "",
-    input.labor > 0 && input.machine > 0 ? "ЗТм к чел.-ч не прибавлены." : "",
-    hours > 0 && !heads ? "Нужна бригада: численность в смете не задана и в справочнике бригады нет." : "",
+    input.labor > 0 && (input.operator > 0 || input.machine > 0) ? "ЗТм к чел.-ч не прибавлены." : "",
+    mechanized && !heads ? "Нужно число машин: маш.-ч ЭМ есть, длительность не считается по часам машинистов." : "",
+    !mechanized && hours > 0 && !heads ? "Нужна бригада: численность в смете не задана и в справочнике бригады нет." : "",
+    !(input.labor > 0) && !(input.machine > 0) && input.operator > 0 ? "В графе 15 часы машинистов (ЗТм). Длительность по ним не считается: нужны маш.-ч эксплуатации машин и число машин." : "",
     !input.crewSize && heads ? "Типовая бригада, допущение, подтвердить ПТО." : "",
     input.unitNote ?? "",
     "Зима и север длительность не меняют. Производительность не пересчитана.",
@@ -372,10 +375,10 @@ function planFromCustomerGraph(input: {
       statedShifts: null,
       mechanismCount: null,
       durationShifts: input.shifts,
-      benchmarkSource: input.labor > 0 || input.machine > 0 ? CUSTOMER_GRAPH15_SOURCE : null,
+      benchmarkSource: input.labor > 0 || input.machine > 0 || input.operator > 0 ? CUSTOMER_GRAPH15_SOURCE : null,
       benchmarkCrew: input.crewLines,
       gesnHoursHint: input.gesnHoursHint,
-      note: input.labor > 0 || input.machine > 0
+      note: input.labor > 0 || input.machine > 0 || input.operator > 0
         ? note
         : input.unitNote ?? "Нет нормы: в графе 15 нет чел.-ч, и единица работы не совпала с нормой. Длительность не назначается.",
     };
@@ -408,7 +411,7 @@ export function planCommercialStage(input: {
   /** Headcount from the estimate or a saved stage. Not invented. */
   crewSize?: number | null;
   /** Present only when graph 15 was read. Zero means the cell was empty. */
-  customerHours?: { labor: number; machine: number };
+  customerHours?: { labor: number; machine: number; operator?: number };
   lookups: ShiftOutputCandidate[];
   gesnHoursHint: number | null;
 }): CommercialStagePlan {
@@ -424,6 +427,7 @@ export function planCommercialStage(input: {
     return planFromCustomerGraph({
       labor: input.customerHours.labor,
       machine: input.customerHours.machine,
+      operator: input.customerHours.operator ?? 0,
       crewLines: hoursCrew,
       crewSize: input.crewSize ?? null,
       shiftHours: hoursPerShift,
@@ -1047,15 +1051,16 @@ export function deadlineView(input: {
   const exceeds = overrunDays != null && overrunDays > 0;
   const shiftAvailable = exceeds && shiftsForDeadline(input.stages, input.shiftsPerDay) < 2;
   const mechanismAvailable = exceeds;
+  const span = `${pathDays} сут. (${String(Math.round((pathDays / 30) * 10) / 10).replace(".", ",")} мес.)`;
   let message: string;
   if (deadlineDays == null) {
-    message = `Критический путь по выработке — ${pathDays} сут. Срок ТЗ в документах не найден, сравнение не делается.`;
+    message = `Старт ${start}, дата расчёта. Срок графика ${span}. Срок в документации не распознан, сравнение не делается.`;
   } else if (exceeds) {
-    message = `Критический путь ${pathDays} сут. при сроке ТЗ ${deadlineDays} сут. Превышение ${overrunDays} сут.`;
+    message = `Старт ${start}, дата расчёта. Срок графика ${span}. Срок в документации ${deadlineDays} сут. Дольше на ${overrunDays} сут.`;
   } else if (incomplete) {
-    message = `Известная часть пути — ${pathDays} сут. при сроке ТЗ ${deadlineDays} сут. Сравнение неполное: есть этапы без выработки.`;
+    message = `Старт ${start}, дата расчёта. Известная часть графика ${span}. Срок в документации ${deadlineDays} сут. Сравнение неполное: есть этапы без длительности.`;
   } else {
-    message = `Критический путь ${pathDays} сут. укладывается в срок ТЗ ${deadlineDays} сут.`;
+    message = `Старт ${start}, дата расчёта. Срок графика ${span}. Срок в документации ${deadlineDays} сут., график укладывается.`;
   }
   return {
     applicable: true,

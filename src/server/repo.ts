@@ -1315,6 +1315,7 @@ export function reanalyzeDocument(
           ...(position.sectionName ? { sectionName: position.sectionName } : {}),
           ...(position.workName ? { workName: position.workName } : {}),
           ...(typeof position.laborHours === "number" ? { laborHours: position.laborHours } : {}),
+          ...(typeof position.operatorHours === "number" ? { operatorHours: position.operatorHours } : {}),
           ...(typeof position.machineHours === "number" ? { machineHours: position.machineHours } : {}),
         };
       });
@@ -1428,6 +1429,7 @@ export function createDocument(
         ...(position.sectionName ? { sectionName: position.sectionName } : {}),
         ...(position.workName ? { workName: position.workName } : {}),
         ...(typeof position.laborHours === "number" ? { laborHours: position.laborHours } : {}),
+        ...(typeof position.operatorHours === "number" ? { operatorHours: position.operatorHours } : {}),
         ...(typeof position.machineHours === "number" ? { machineHours: position.machineHours } : {}),
       })),
       uploadedBy: actorId,
@@ -3708,6 +3710,7 @@ export function sendProcurementToCalculation(
           ...(position.sectionName ? { sourceSectionName: position.sectionName } : {}),
           ...(position.workName ? { sourceWorkName: position.workName } : {}),
           ...(typeof position.laborHours === "number" ? { laborHours: position.laborHours } : {}),
+          ...(typeof position.operatorHours === "number" ? { operatorHours: position.operatorHours } : {}),
           ...(typeof position.machineHours === "number" ? { machineHours: position.machineHours } : {}),
           sourceDocumentId: document.id,
           sourcePositionId: position.id,

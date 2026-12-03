@@ -224,7 +224,16 @@ export function customerOrientationText(footer: CustomerEstimateFooter | null, f
     part("СП", footer?.profit),
     part("лимитированные", footer?.limited),
   ].filter((item): item is string => Boolean(item));
-  return `Ориентир по смете заказчика (не себестоимость): ${formatMoney(total)}${parts.length ? `. ${parts.join(", ")}` : ""}. Это оценка по смете заказчика, не расчёт по ценам компании.`;
+  const pieces = [footer?.laborPay, footer?.machines, footer?.materials, footer?.overhead, footer?.profit, footer?.limited];
+  const known = pieces.filter((value): value is number => value != null);
+  const sum = known.reduce((acc, value) => acc + value, 0);
+  const gap = known.length ? Math.round((sum - total) * 100) / 100 : null;
+  const check = gap == null
+    ? ""
+    : gap === 0
+      ? " Сумма разбивки сходится с итогом сметы."
+      : ` Сумма разбивки ${formatMoney(sum)}, расхождение с итогом ${formatMoney(gap)}.`;
+  return `Ориентир по смете заказчика (не себестоимость): ${formatMoney(total)}${parts.length ? `. ${parts.join(", ")}` : ""}.${check} Это оценка по смете заказчика, не расчёт по ценам компании.`;
 }
 
 export function nmckAtOrBelowCostWarning(policy: NmckAtOrBelowCostPolicy): string {

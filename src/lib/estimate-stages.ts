@@ -375,10 +375,11 @@ function enforceTechnology(stages: GprStage[], types: WorkType[], weekendDays: n
   return next;
 }
 
-function customerHourSplit(rows: CalcPosition[]): { labor: number; machine: number } | null {
+function customerHourSplit(rows: CalcPosition[]): { labor: number; machine: number; operator: number } | null {
   let present = false;
   let labor = 0;
   let machine = 0;
+  let operator = 0;
   for (const row of rows) {
     if (typeof row.laborHours === "number") {
       present = true;
@@ -388,8 +389,12 @@ function customerHourSplit(rows: CalcPosition[]): { labor: number; machine: numb
       present = true;
       machine += row.machineHours;
     }
+    if (typeof row.operatorHours === "number") {
+      present = true;
+      operator += row.operatorHours;
+    }
   }
-  return present ? { labor, machine } : null;
+  return present ? { labor, machine, operator } : null;
 }
 
 export function estimateStageBalance(positions: Array<{ id: string; isWorkItem?: boolean }>, stages: Array<{ estimatePositionIds?: string[] }>): string {

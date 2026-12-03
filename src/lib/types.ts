@@ -414,6 +414,9 @@ export interface DocumentItem {
   sectionName?: string;
   workName?: string;
   laborHours?: number;
+  /** Machinist hours (ЗТм). Not worker hours and not the duration. */
+  operatorHours?: number;
+  /** Equipment machine-hours (ЭМ), not ЗТм. */
   machineHours?: number;
 }>;
   /** Model note or package pass failed; local parse is kept. */
@@ -483,7 +486,9 @@ export interface CalcPosition {
   priceSource?: "quote" | "manual";
   /** Worker hours from the customer estimate, graph 15. Not a price. */
   laborHours?: number;
-  /** Machine hours from graph 15, kept apart from worker hours. */
+  /** Machinist hours (ЗТм). Not added to worker hours and not a duration. */
+  operatorHours?: number;
+  /** Equipment machine-hours (ЭМ). Duration of a machine-only work uses these, not ЗТм. */
   machineHours?: number;
 }
 

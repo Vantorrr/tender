@@ -24,12 +24,14 @@ export type LsrPosition = {
   currentTotal?: number;
   /** Worker hours from graph 15. Machinist hours are not included. */
   laborHours?: number;
-  /** Machine time taken once from graph 15 (ЗТм). Not added to labor hours. */
+  /** Machinist hours (ЗТм). Not added to worker hours and not a duration. */
+  operatorHours?: number;
+  /** Machine-hours of equipment operation (ЭМ), not ЗТм. */
   machineHours?: number;
 };
 
 export type LsrTotalLine = {
-  key: "direct" | "materials" | "machines" | "fot" | "overhead" | "profit" | "limited" | "grand" | "other";
+  key: "direct" | "materials" | "machines" | "fot" | "overhead" | "profit" | "limited" | "grand" | "laborHours" | "other";
   label: string;
   base: number | null;
   current: number | null;
@@ -185,9 +187,10 @@ function footerKey(label: string): LsrTotalLine["key"] | null {
   const text = fold(label);
   if (/^всего по смете(?:\s|$)/u.test(text)) return "grand";
   if (/итого прямые затраты/u.test(text)) return "direct";
-  if (/^материалы\b|стоимость материалов/u.test(text)) return "materials";
-  if (/эксплуатац\p{L}*\s+машин|^машины\b/u.test(text)) return "machines";
-  if (/^фот(?:\s|$)|фонд оплаты труда|^оплата труда(?:\s|$)/u.test(text)) return "fot";
+  if (/материалы(?:\s|$)|материальн\p{L}*\s+ресурс|стоимость материал/u.test(text)) return "materials";
+  if (/эксплуатац\p{L}*\s+машин/u.test(text) && !/оплат/u.test(text)) return "machines";
+  if (/оплат\p{L}*\s+труд/u.test(text) && !/машин/u.test(text)) return "fot";
+  if (/^фот(?:\s|$)|фонд оплаты труда/u.test(text)) return "fot";
   if (/накладн/u.test(text)) return "overhead";
   if (/сметн\p{L}*\s+прибыл/u.test(text)) return "profit";
   if (/взис|временн\p{L}*\s+(?:здан|сооруж)|зимн|снегоборьб|автодорог|автомобильн\p{L}*\s+дорог|север/u.test(text)) return "limited";
@@ -233,11 +236,11 @@ function splitNormUnit(raw: string): { factor: number; unit: string } {
 }
 
 function isItemIndex(text: string): boolean {
-  return /^\d{1,4}(?:\s*о)?$/iu.test(text.trim());
+  return /^\d{1,4}(?:\.\d{1,2})?(?:\s*[а-яa-zо])?$/iu.test(text.trim());
 }
 
 function isCipher(text: string): boolean {
-  return /^(?:фир)?(?:фссц|тссц|фсбц|фсэм|тсэм|гэсн|енир|фер|тер|ерм|ер|сц)(?:мр?)?(?:[.\-–]*\d)/iu.test(fold(text));
+  return /^(?:фир\s*)?(?:фссц|тссц|фсбц|фсэм|тсэм|гэсн|енир|фер|тер|ерм|ер|сц)(?:мр?|[а-я]{1,3})?(?=[\s.\-–]*\d)[\s.\-–]*\d/iu.test(fold(text));
 }
 
 function isNamedResource(text: string): boolean {
@@ -360,7 +363,10 @@ function parseForm4Worksheet(ws: ExcelJS.Worksheet): Form4Sheet | null {
   const positions: LsrPosition[] = [];
   let sectionName = "";
   let currentWork = "";
+  let lastCaptured = 0;
+  let lastTotal: number | null = null;
   const last = Math.min(ws.rowCount || 8000, 8000);
+  const altQuantity = quantityColumn(ws, columns, width);
   const pushPosition = (position: LsrPosition) => {
     if (position.isWorkItem) currentWork = position.name;
     else if (currentWork) position.workName = currentWork;
@@ -374,72 +380,17 @@ function parseForm4Worksheet(ws: ExcelJS.Worksheet): Form4Sheet | null {
       continue;
     }
     const index = ownText(ws, row, columns.index);
-    if (!isItemIndex(index)) continue;
+    const indexed = isItemIndex(index);
+    if (!indexed && row === lastCaptured + 1) continue;
     const head = ownText(ws, row, columns.text);
-    if (!head || isEstimateNoiseRow(head)) continue;
-    const volumeText = ownText(ws, row, columns.volume);
-    const normQuantity = leadingNumber(volumeText);
-    if (normQuantity == null || normQuantity === 0) continue;
-    const nextHead = ownText(ws, row + 1, columns.text);
-    const nextUnit = ownText(ws, row + 1, columns.volume);
-    const sameUnit = looksLikeUnit(volumeText.replace(/^-?\d+(?:[.,]\d+)?\s*/u, ""))
-      ? volumeText.replace(/^-?\d+(?:[.,]\d+)?\s*/u, "").trim()
-      : "";
-    const cipher = isCipher(head);
-    const named = isNamedResource(head);
-    let name = head;
-    if (cipher && !named && nextHead && !isCipher(nextHead) && !isEstimateNoiseRow(nextHead) && !isItemIndex(ownText(ws, row + 1, columns.index))) {
-      name = nextHead;
-    }
-    const normUnit = looksLikeUnit(nextUnit) ? nextUnit : sameUnit;
-    if (!name || !normUnit) continue;
-    const { factor, unit } = splitNormUnit(normUnit);
-    const quantity = roundTo(normQuantity * factor, 6);
-    if (quantity === 0) continue;
-    const currentTotal = money(ownCell(ws, row, columns.currentTotal));
-    const baseTotal = money(ownCell(ws, row, columns.baseTotal));
-    const workerNumbers = hourNumbers(ownCell(ws, row, columns.labor));
-    const nameRowHours = hourNumbers(ownCell(ws, row + 1, columns.labor));
-    let laborHours = workerNumbers[0] ?? nameRowHours[0];
-    let machineHours = workerNumbers[0] != null ? (workerNumbers[1] ?? (nameRowHours[0] != null && nameRowHours[0] !== workerNumbers[0] ? nameRowHours[0] : undefined)) : workerNumbers[1];
-    if (laborHours == null) {
-      const trailing = trailingLaborHours(ws, row + 1, last, columns);
-      if (trailing.labor != null) laborHours = trailing.labor;
-      if (machineHours == null && trailing.machine != null) machineHours = trailing.machine;
-    }
-    const baseRate = money(ownCell(ws, row, columns.rate));
-    const rate = currentTotal != null
-      ? roundTo(currentTotal / quantity, 2)
-      : baseRate != null
-        ? roundTo(baseRate / factor, 2)
-        : 0;
-    const kind = classifyForm4(cipher || named ? head : "", name, index);
-    const code = cipher ? head : (kind.resourceKind === "other" ? "О" : head.slice(0, 48));
-    const quantityBasis = factor === 1
-      ? `${normQuantity} в единицах норматива «${normUnit}», множитель 1, поэтому количество ${quantity} ${unit}. Первое число ячейки объёма — количество в этой единице, формула в скобках не второй множитель.`
-      : `${normQuantity} × ${factor} (единица норматива «${normUnit}») = ${quantity} ${unit}. Множитель взят из единицы под шифром, а не из формулы в ячейке объёма.`;
-    const hours = {
-      ...(laborHours != null ? { laborHours } : {}),
-      ...(machineHours != null ? { machineHours } : {}),
-    };
-    pushPosition({
-      code,
-      name: name.slice(0, 240),
-      unit,
-      quantity,
-      rate,
-      ...(rate === 0 ? { rateMissing: true } : {}),
-      ...(kind.isWorkItem ? { isWorkItem: true, workName: name.slice(0, 240) } : {}),
-      ...(kind.resourceKind ? { resourceKind: kind.resourceKind } : {}),
-      ...(sectionName ? { sectionName } : {}),
-      normUnit,
-      normQuantity,
-      quantityBasis,
-      ...(baseTotal != null ? { baseTotal } : {}),
-      ...(currentTotal != null ? { currentTotal } : {}),
-      ...hours,
-    });
-    if (positions.length >= 2000) break;
+    if (!head || isEstimateNoiseRow(head) || isHourLabel(head)) continue;
+    const taken = readPosition(ws, row, columns, last, altQuantity, indexed ? index : "");
+    if (!taken) continue;
+    if (!indexed && (taken.currentTotal == null || taken.currentTotal === 0 || sameMoney(taken.currentTotal, lastTotal))) continue;
+    pushPosition({ ...taken, ...(sectionName ? { sectionName } : {}) });
+    lastCaptured = row;
+    lastTotal = taken.currentTotal ?? null;
+    if (positions.length >= 5000) break;
   }
   const summary = readSummaryBlock(ws, columns, width, last);
   return {
@@ -454,33 +405,161 @@ function parseForm4Worksheet(ws: ExcelJS.Worksheet): Form4Sheet | null {
   };
 }
 
-/** Hours that sit on «Затраты труда» under the cipher, when graph 15 of the cipher itself is empty. ЗТм stays machine hours. */
-function trailingLaborHours(
+function sameMoney(left: number | null | undefined, right: number | null | undefined): boolean {
+  if (left == null || right == null) return false;
+  return Math.abs(left - right) < 0.5;
+}
+
+function isHourLabel(text: string): boolean {
+  const folded = fold(text);
+  return /зтм|затрат\p{L}*\s+труда|машинист|чел\.?\s*[-.]?\s*ч|маш\.?\s*[-.]?\s*ч/u.test(folded);
+}
+
+/** A quantity column other than graph 3, when the header names it. */
+function quantityColumn(ws: ExcelJS.Worksheet, columns: Form4Columns, width: number): number | null {
+  const from = Math.max(1, columns.row - 8);
+  let found = 0;
+  for (let col = 1; col <= width; col += 1) {
+    if (col === columns.volume || col === columns.currentTotal || col === columns.baseTotal || col === columns.labor || col === columns.rate) continue;
+    let text = "";
+    for (let row = from; row <= columns.row; row += 1) text += ` ${ownText(ws, row, col)}`;
+    if (/количеств|кол-во|(?:^|\s)кол\./iu.test(fold(text)) && !/стоим|цен/u.test(fold(text))) found = col;
+  }
+  return found || null;
+}
+
+function headerMoneyColumn(ws: ExcelJS.Worksheet, columns: Form4Columns, width: number, pattern: RegExp): number | null {
+  const from = Math.max(1, columns.row - 8);
+  let found = 0;
+  for (let col = 1; col <= width; col += 1) {
+    if (col === columns.currentTotal || col === columns.baseTotal || col === columns.labor) continue;
+    let text = "";
+    for (let row = from; row <= columns.row; row += 1) text += ` ${ownText(ws, row, col)}`;
+    if (pattern.test(fold(text))) found = col;
+  }
+  return found || null;
+}
+
+function splitHours(
   ws: ExcelJS.Worksheet,
-  start: number,
-  last: number,
+  row: number,
   columns: Form4Columns,
-): { labor?: number; machine?: number } {
+  last: number,
+): { labor?: number; operator?: number; machine?: number } {
+  const cipherNums = hourNumbers(ownCell(ws, row, columns.labor));
   let labor: number | undefined;
+  let operator: number | undefined;
   let machine: number | undefined;
-  const end = Math.min(last, start + 8);
-  for (let cursor = start; cursor <= end; cursor += 1) {
+  let sawWorker = false;
+  let sawOperator = false;
+  const end = Math.min(last, row + 10);
+  for (let cursor = row + 1; cursor <= end; cursor += 1) {
     if (isItemIndex(ownText(ws, cursor, columns.index))) break;
     const label = ownText(ws, cursor, columns.text);
-    if (!label) continue;
-    if (/^раздел\s+\d+\b/iu.test(label) || isCipher(label)) break;
-    const numbers = hourNumbers(ownCell(ws, cursor, columns.labor));
-    if (!numbers.length) continue;
-    const text = fold(label);
-    if (/накладн|прибыл|всего|итого/u.test(text)) continue;
-    const machineRow = /зтм|затрат\p{L}*\s+труда\s+машин|машинист/u.test(text) && !/рабоч/u.test(text);
-    if (machineRow) {
-      if (machine == null) machine = numbers[0];
-    } else if (labor == null && /затрат\p{L}*\s+труда|чел/u.test(text)) {
-      labor = numbers[0];
+    if (/^раздел\s+\d+\b/iu.test(label) || (label && isCipher(label))) break;
+    const folded = fold(label);
+    const volumeText = ownText(ws, cursor, columns.volume);
+    const nums = hourNumbers(ownCell(ws, cursor, columns.labor));
+    const worker = /затрат\p{L}*\s+труда\s+рабоч/u.test(folded);
+    const operatorRow = /зтм|затрат\p{L}*\s+труда\s+машин|машинист/u.test(folded) && !/рабоч/u.test(folded);
+    const machineRow = /маш\.?\s*[-.]?\s*ч|эксплуатац\p{L}*\s+машин/u.test(`${folded} ${fold(volumeText)}`);
+    if (worker) {
+      sawWorker = true;
+      if (labor == null && nums[0] != null) labor = nums[0];
+    } else if (operatorRow) {
+      sawOperator = true;
+      if (operator == null && nums[0] != null) operator = nums[0];
+    } else if (machineRow && machine == null) {
+      machine = leadingNumber(volumeText) ?? nums[0];
     }
   }
-  return { labor, machine };
+  if (sawOperator && operator == null) operator = cipherNums.length > 1 ? cipherNums[cipherNums.length - 1] : cipherNums[0];
+  if (sawWorker && labor == null && cipherNums[0] != null && cipherNums[0] !== operator) labor = cipherNums[0];
+  if (!sawWorker && !sawOperator) {
+    labor = cipherNums[0];
+    if (labor == null) labor = hourNumbers(ownCell(ws, row + 1, columns.labor))[0];
+    else if (cipherNums[1] != null) operator = cipherNums[1];
+    else {
+      const nameHours = hourNumbers(ownCell(ws, row + 1, columns.labor))[0];
+      if (nameHours != null && nameHours !== labor) operator = nameHours;
+    }
+  }
+  if (!sawWorker && sawOperator && labor === operator) labor = undefined;
+  return { labor, operator, machine };
+}
+
+function readPosition(
+  ws: ExcelJS.Worksheet,
+  row: number,
+  columns: Form4Columns,
+  last: number,
+  altQuantity: number | null,
+  index: string,
+): LsrPosition | null {
+  const head = ownText(ws, row, columns.text);
+  const nextHead = ownText(ws, row + 1, columns.text);
+  const nextIsIndex = isItemIndex(ownText(ws, row + 1, columns.index));
+  const volumeText = ownText(ws, row, columns.volume);
+  const nextVolume = nextIsIndex ? "" : ownText(ws, row + 1, columns.volume);
+  let normQuantity = leadingNumber(volumeText);
+  const ownRest = volumeText.replace(/^-?\d+(?:[.,]\d+)?\s*/u, "").trim();
+  let unitText = looksLikeUnit(ownRest) ? ownRest : "";
+  if ((normQuantity == null || normQuantity === 0) && nextVolume) {
+    const nextQuantity = leadingNumber(nextVolume);
+    const nextRest = nextVolume.replace(/^-?\d+(?:[.,]\d+)?\s*/u, "").trim();
+    if (nextQuantity != null && nextQuantity !== 0) {
+      normQuantity = nextQuantity;
+      if (looksLikeUnit(nextRest)) unitText = nextRest;
+    }
+  }
+  if (!unitText && looksLikeUnit(nextVolume)) unitText = nextVolume;
+  if ((normQuantity == null || normQuantity === 0) && altQuantity) {
+    const alt = leadingNumber(ownText(ws, row, altQuantity));
+    if (alt != null && alt !== 0) normQuantity = alt;
+  }
+  if (normQuantity == null || normQuantity === 0 || !unitText) return null;
+  const cipher = isCipher(head);
+  const named = isNamedResource(head);
+  let name = head;
+  if (cipher && !named && nextHead && !nextIsIndex && !isCipher(nextHead) && !isEstimateNoiseRow(nextHead) && !isHourLabel(nextHead)) name = nextHead;
+  if (!name) return null;
+  const { factor, unit } = splitNormUnit(unitText);
+  const quantity = roundTo(normQuantity * factor, 6);
+  if (quantity === 0) return null;
+  const cipherTotal = money(ownCell(ws, row, columns.currentTotal));
+  const nameTotal = nextIsIndex ? null : money(ownCell(ws, row + 1, columns.currentTotal));
+  const currentTotal = cipherTotal ?? nameTotal;
+  const baseTotal = money(ownCell(ws, row, columns.baseTotal)) ?? (nextIsIndex ? null : money(ownCell(ws, row + 1, columns.baseTotal)));
+  const hours = splitHours(ws, row, columns, last);
+  const baseRate = money(ownCell(ws, row, columns.rate));
+  const rate = currentTotal != null
+    ? roundTo(currentTotal / quantity, 2)
+    : baseRate != null
+      ? roundTo(baseRate / factor, 2)
+      : 0;
+  const kind = classifyForm4(cipher || named ? head : "", name, index);
+  const code = cipher ? head : (kind.resourceKind === "other" ? "О" : head.slice(0, 48));
+  const quantityBasis = factor === 1
+    ? `${normQuantity} в единицах норматива «${unitText}», множитель 1, поэтому количество ${quantity} ${unit}. Первое число ячейки объёма — количество в этой единице, формула в скобках не второй множитель.`
+    : `${normQuantity} × ${factor} (единица норматива «${unitText}») = ${quantity} ${unit}. Множитель взят из единицы под шифром, а не из формулы в ячейке объёма.`;
+  return {
+    code,
+    name: name.slice(0, 240),
+    unit,
+    quantity,
+    rate,
+    ...(rate === 0 ? { rateMissing: true } : {}),
+    ...(kind.isWorkItem ? { isWorkItem: true, workName: name.slice(0, 240) } : {}),
+    ...(kind.resourceKind ? { resourceKind: kind.resourceKind } : {}),
+    normUnit: unitText,
+    normQuantity,
+    quantityBasis,
+    ...(baseTotal != null ? { baseTotal } : {}),
+    ...(currentTotal != null ? { currentTotal } : {}),
+    ...(hours.labor != null ? { laborHours: hours.labor } : {}),
+    ...(hours.operator != null ? { operatorHours: hours.operator } : {}),
+    ...(hours.machine != null ? { machineHours: hours.machine } : {}),
+  };
 }
 
 function rowPlain(ws: ExcelJS.Worksheet, row: number, columns: Form4Columns): string {
@@ -529,7 +608,8 @@ function readSummaryBlock(ws: ExcelJS.Worksheet, columns: Form4Columns, width: n
   }
   const componentUntil = including || grandRow;
   const picked = new Map<string, LsrTotalLine>();
-  for (let row = Math.max(columns.row + 1, componentUntil - 20); row < componentUntil; row += 1) {
+  for (let row = Math.max(columns.row + 1, componentUntil - 25); row < componentUntil; row += 1) {
+    if (isItemIndex(ownText(ws, row, columns.index))) continue;
     const label = rowPlain(ws, row, columns);
     const key = footerKey(label);
     if (key !== "fot" && key !== "machines" && key !== "materials") continue;
@@ -539,6 +619,19 @@ function readSummaryBlock(ws: ExcelJS.Worksheet, columns: Form4Columns, width: n
       base: money(ownCell(ws, row, columns.baseTotal)),
       current: money(ownCell(ws, row, columns.currentTotal)),
     });
+  }
+  const columnFallbacks: Array<[LsrTotalLine["key"], number | null]> = [
+    ["fot", headerMoneyColumn(ws, columns, width, /оплат\p{L}*\s+труд/iu)],
+    ["machines", headerMoneyColumn(ws, columns, width, /эксплуатац\p{L}*\s+машин/iu)],
+    ["materials", headerMoneyColumn(ws, columns, width, /материал/iu)],
+  ];
+  if (totalRow) {
+    for (const [key, col] of columnFallbacks) {
+      if (picked.has(key) || !col) continue;
+      const current = money(ownCell(ws, totalRow, col));
+      if (current == null) continue;
+      picked.set(key, { key, label: key, base: null, current });
+    }
   }
   for (const line of picked.values()) totals.push(line);
   const overhead = roundTo(totals.filter((line) => line.key === "overhead").reduce((sum, line) => sum + (line.current ?? 0), 0), 2);
@@ -556,6 +649,10 @@ function readSummaryBlock(ws: ExcelJS.Worksheet, columns: Form4Columns, width: n
     base: statedTotalBase,
     current: statedTotalCurrent,
   });
+  const statedLabor = hourNumbers(ownCell(ws, grandRow, columns.labor))[0];
+  if (statedLabor != null) {
+    totals.push({ key: "laborHours", label: "Чел.-ч рабочих по строке ВСЕГО", base: null, current: statedLabor });
+  }
   return { totals, statedTotalBase, statedTotalCurrent };
 }
 
@@ -661,6 +758,10 @@ function comparisonText(report: Omit<LsrInspect, "comparison">): string {
   }
   if (report.statedTotalCurrent == null) lines.push("Строка «ВСЕГО по смете» не найдена.");
   else lines.push(`«ВСЕГО по смете» ${report.statedTotalCurrent} ₽, расхождение сверки ${roundTo(withBlock - report.statedTotalCurrent, 2)} ₽.`);
+  const statedLabor = sumTotal(report.totals, "laborHours");
+  if (statedLabor != null) {
+    lines.push(`Чел.-ч рабочих ${report.laborHourSum}, строка ВСЕГО ${statedLabor}, расхождение ${roundTo(report.laborHourSum - statedLabor, 2)}.`);
+  }
   return lines.join(" ");
 }
 

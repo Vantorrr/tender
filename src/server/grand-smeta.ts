@@ -33,6 +33,7 @@ export type GrandPosition = {
   /** Parent work item whose direct resources follow this line in Grand Smeta. */
   workName?: string;
   laborHours?: number;
+  operatorHours?: number;
   machineHours?: number;
 };
 

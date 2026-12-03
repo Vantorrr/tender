@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { closeDb, ensureReady, readAppData } from "@/server/db";
 import { analyzeUpload } from "@/server/grand-smeta";
 import { buildStagesFromEstimatePositions } from "@/lib/estimate-stages";
+import { customerOrientationText } from "@/lib/tender-logic-settings";
 import { inspectLsrWorkbook, reportLsrDirectory } from "@/server/lsr-sheet";
 import { createDocument, createManualProcurement, makeOfficialCalculationAndSchedule, sendProcurementToCalculation } from "@/server/repo";
 import { saveUpload } from "@/server/uploads";
@@ -157,7 +158,7 @@ describe("form 4 local estimate", () => {
       isWorkItem: true,
       currentTotal: 146358,
       laborHours: 318.91,
-      machineHours: 20,
+      operatorHours: 20,
     });
     expect(earth?.quantityBasis).toMatch(/0\.654038 × 10/);
     expect(earth?.quantityBasis).toMatch(/10 м/);
@@ -218,6 +219,7 @@ describe("form 4 local estimate", () => {
       sourceSectionName: position.sectionName,
       sourceWorkName: position.workName,
       laborHours: position.laborHours,
+      operatorHours: position.operatorHours,
       machineHours: position.machineHours,
     })), "2026-12-03T00:00:00.000Z", null, {
       weekendDays: [],
@@ -307,7 +309,8 @@ describe("form 4 local estimate", () => {
     put(ws, 9, [[2, "Затраты труда машинистов"], [15, 4000]]);
     const report = await inspectLsrWorkbook(Buffer.from(await wb.xlsx.writeBuffer()));
     expect(report.positions).toHaveLength(1);
-    expect(report.positions[0]).toMatchObject({ laborHours: 12350, machineHours: 4000, quantity: 200 });
+    expect(report.positions[0]).toMatchObject({ laborHours: 12350, operatorHours: 4000, quantity: 200 });
+    expect(report.positions[0]?.machineHours).toBeUndefined();
     const stages = buildStagesFromEstimatePositions(report.positions.map((position, index) => ({
       id: `p-${index + 1}`,
       code: position.code,
@@ -319,6 +322,7 @@ describe("form 4 local estimate", () => {
       sourceSectionName: "Земляные",
       sourceWorkName: position.name,
       laborHours: position.laborHours,
+      operatorHours: position.operatorHours,
       machineHours: position.machineHours,
     })), "2026-12-03T00:00:00.000Z", null, {
       weekendDays: [], shiftsPerDay: 2, hoursPerShift: 11, lookups: [],
@@ -357,6 +361,103 @@ describe("form 4 local estimate", () => {
     expect(report.comparison).toMatch(/расхождение позиций и прямых -3000/);
     expect(report.comparison).toMatch(/расхождение сверки -3000/);
     expect(report.comparison).not.toMatch(/999999/);
+  });
+
+  it("closes the control total when the volume, the code or the index is not on the cipher row", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("ЛСР");
+    put(ws, 1, [[1, "Форма 4я"], [2, "ЛОКАЛЬНАЯ СМЕТА № 8"]]);
+    put(ws, 3, [[2, "Шифр"], [3, "Объем"], [11, "Количество"]]);
+    put(ws, 4, Array.from({ length: 15 }, (_, index) => [index + 1, index + 1] as [number, number]));
+    put(ws, 6, [[1, 1], [2, "ФЕР01-01-001"]]);
+    put(ws, 7, [[2, "Разработка грунта"], [3, "12,5 100 м3"], [12, 7_890_000]]);
+    put(ws, 8, [[2, "ФССЦ-101-0001"], [3, "10"], [12, 840_000]]);
+    put(ws, 9, [[2, "Песок"], [3, "м3"]]);
+    put(ws, 10, [[1, "2а"], [2, "ФЕР 01-01-020"], [3, "2"], [12, 490_000]]);
+    put(ws, 11, [[2, "Устройство основания"], [3, "10 м"]]);
+    put(ws, 12, [[1, 3], [2, "Труба стальная"], [11, "4"], [12, 200_000]]);
+    put(ws, 13, [[3, "м"]]);
+    const positionsSum = 7_890_000 + 840_000 + 490_000 + 200_000;
+    put(ws, 20, [[2, "Оплата труда"], [12, 1_000_000]]);
+    put(ws, 21, [[2, "Эксплуатация машин и механизмов"], [12, 2_000_000]]);
+    put(ws, 22, [[2, "Материальные ресурсы"], [12, 6_420_000]]);
+    put(ws, 23, [[2, "Итого"], [12, positionsSum + 150]]);
+    put(ws, 24, [[2, "В том числе:"]]);
+    put(ws, 25, [[2, "Накладные расходы"], [12, 100]]);
+    put(ws, 26, [[2, "Сметная прибыль"], [12, 50]]);
+    put(ws, 27, [[2, "ВЗиС"], [12, 20]]);
+    put(ws, 28, [[2, "ВСЕГО по смете"], [12, positionsSum + 170]]);
+    const report = await inspectLsrWorkbook(Buffer.from(await wb.xlsx.writeBuffer()));
+    expect(report.positions.map((row) => row.name)).toEqual([
+      "Разработка грунта",
+      "Песок",
+      "Устройство основания",
+      "Труба стальная",
+    ]);
+    expect(report.positions.some((row) => row.currentTotal === 7_890_000 && row.quantity === 1250)).toBe(true);
+    expect(report.positionsCurrentSum).toBe(positionsSum);
+    expect(report.comparison).toMatch(/расхождение сверки 0/);
+    expect(report.comparison).toMatch(/расхождение позиций и прямых 0/);
+    const footer = {
+      direct: report.totals.find((line) => line.key === "direct")?.current ?? null,
+      laborPay: report.totals.find((line) => line.key === "fot")?.current ?? null,
+      machines: report.totals.find((line) => line.key === "machines")?.current ?? null,
+      materials: report.totals.find((line) => line.key === "materials")?.current ?? null,
+      overhead: report.totals.find((line) => line.key === "overhead")?.current ?? null,
+      profit: report.totals.find((line) => line.key === "profit")?.current ?? null,
+      limited: report.totals.find((line) => line.key === "limited")?.current ?? null,
+      grand: report.statedTotalCurrent,
+    };
+    const text = customerOrientationText(footer, null);
+    expect(text).toMatch(/Ориентир по смете заказчика \(не себестоимость\)/);
+    expect(text).toMatch(/ОТ/);
+    expect(text).toMatch(/ЭМ/);
+    expect(text).toMatch(/материалы/);
+    expect(text).toMatch(/Сумма разбивки сходится/);
+  });
+
+  it("keeps machinist hours out of the worker total and times the machine from equipment hours", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("ЛСР");
+    put(ws, 1, [[1, "Форма 4я"], [2, "ЛОКАЛЬНАЯ СМЕТА № 9"]]);
+    put(ws, 3, [[2, "Шифр"], [3, "Объем"]]);
+    put(ws, 4, Array.from({ length: 15 }, (_, index) => [index + 1, index + 1] as [number, number]));
+    put(ws, 6, [[1, 1], [2, "ФЕР01-01-001"], [3, "5"], [12, 5_000_000], [15, 22424]]);
+    put(ws, 7, [[2, "Разработка грунта в траншеях"], [3, "1000 м3"]]);
+    put(ws, 8, [[2, "Затраты труда машинистов"]]);
+    put(ws, 9, [[2, "Эксплуатация машин"], [3, "400 маш.-ч"]]);
+    put(ws, 10, [[1, 2], [2, "ФЕР01-02-001"], [3, "1"], [12, 100_000]]);
+    put(ws, 11, [[2, "Устройство лотка"], [3, "м"]]);
+    put(ws, 12, [[2, "Затраты труда рабочих"], [15, 7970]]);
+    put(ws, 13, [[2, "Итого"], [12, 5_100_000]]);
+    put(ws, 14, [[2, "В том числе:"]]);
+    put(ws, 15, [[2, "ВСЕГО по смете"], [12, 5_100_000], [15, 7970]]);
+    const report = await inspectLsrWorkbook(Buffer.from(await wb.xlsx.writeBuffer()));
+    const earth = report.positions.find((row) => row.name.includes("траншеях"));
+    expect(earth?.laborHours).toBeUndefined();
+    expect(earth).toMatchObject({ operatorHours: 22424, machineHours: 400 });
+    expect(report.laborHourSum).toBe(7970);
+    expect(report.comparison).toMatch(/расхождение 0/);
+    const stages = buildStagesFromEstimatePositions(report.positions.map((position, index) => ({
+      id: `p-${index + 1}`,
+      code: position.code,
+      name: position.name,
+      unit: position.unit,
+      quantity: position.quantity,
+      rate: position.rate,
+      isWorkItem: position.isWorkItem,
+      sourceSectionName: "Земляные",
+      sourceWorkName: position.name,
+      laborHours: position.laborHours,
+      operatorHours: position.operatorHours,
+      machineHours: position.machineHours,
+    })), "2026-12-03T00:00:00.000Z", null, {
+      weekendDays: [], shiftsPerDay: 2, hoursPerShift: 11, lookups: [],
+    });
+    const earthStage = stages.find((stage) => stage.name.includes("траншеях"));
+    expect(earthStage?.durationDays).toBe(Math.ceil(400 / (1 * 11 * 2)));
+    expect(earthStage?.durationNote).toMatch(/маш\.-ч/);
+    expect(earthStage?.durationNote ?? "").not.toMatch(/22424/);
   });
 
   it("keeps a grouped volume and a name that only starts like a cipher", async () => {

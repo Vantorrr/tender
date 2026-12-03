@@ -103,6 +103,9 @@ describe("commercial package duration", () => {
     const view = deadlineView({ stages, deadline, shiftsPerDay: 2 });
     expect(view.incomplete).toBe(true);
     expect(view.pathDays).toBe(10);
+    expect(view.message).toMatch(/дата расчёта/);
+    expect(view.message).toMatch(/мес\./);
+    expect(view.message).toMatch(/документации/);
     expect(view.overrunDays).toBe(0);
   });
 
@@ -190,7 +193,7 @@ describe("commercial package duration", () => {
     expect(overrun.overrunDays).toBe(5);
     expect(overrun.shiftAvailable).toBe(true);
     expect(overrun.mechanismAvailable).toBe(true);
-    expect(overrun.message).toMatch(/Превышение 5/);
+    expect(overrun.message).toMatch(/Дольше на 5/);
     const shifted = applyLeverToStored(stage, "shift");
     expect(shifted.durationShifts).toBe(2);
     expect(shifted.durationDays).toBe(5);
