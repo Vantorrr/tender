@@ -318,7 +318,90 @@ function directoryCrewForCustomerHours(name: string, code = ""): BenchmarkCrewLi
   if (type === "install") return directoryCrew("install");
   if (/фундамент/.test(text)) return directoryCrew("foundation");
   if (type === "piles" && /щебен|пес(?:ок|к)|геомат|основан/.test(text)) return directoryCrew("earth");
-  return [];
+  return enirCrewMatch(name)?.crew ?? [];
+}
+
+const ENIR_LINK_NOTE = "ЕНиР даёт состав звена, не всей бригады, поэтому срок консервативный. Допущение, подтвердить ПТО.";
+
+function sameCrew(left: BenchmarkCrewLine[], right: BenchmarkCrewLine[]): boolean {
+  return left.length === right.length && left.every((line, index) => line.role === right[index]?.role && line.count === right[index]?.count && line.kind === right[index]?.kind);
+}
+
+/** Names that must stay without a crew. A broader keyword must not pull them in. */
+function isCrewExcluded(text: string): boolean {
+  return /отвал|вывоз мусора|(?<![а-яё])бак|сверлен|анкер|разъединител|высокопрочн\p{L}*\s+болт|силикатизац|асфальтобетон|27-07|гараж|контейнерн\p{L}*\s+здан|(?<![а-яё])связь(?![а-яё])/u.test(text);
+}
+
+/**
+ * Link-sized crews from the named norm. Checked only after the existing
+ * directory rules, so a pipeline, a weld or a foundation keeps its own crew.
+ * Headcount is the figure from the norm, not a full brigade.
+ */
+function enirCrewMatch(name: string): { crew: BenchmarkCrewLine[]; note: string } | null {
+  const text = foldNormSearch(name).replace(/[–—]/g, "-");
+  if (isCrewExcluded(text)) return null;
+  if (/шпальн/u.test(text)) {
+    return {
+      crew: directoryCrew("sleeperStack"),
+      note: `ЕНиР Е25-1 табл.1: такелажники 4 и 2 разр., 2 чел. при высоте до 1,5 м (при 1,5–4 м в норме 4 чел.). ${ENIR_LINK_NOTE}`,
+    };
+  }
+  if (/трамбовк|уплотнение грунта/u.test(text)) {
+    const pneumatic = /пневматическ/u.test(text) ? " Для пневмотрамбовок состава в норме нет." : "";
+    return {
+      crew: directoryCrew("tamper"),
+      note: `ЕНиР Е2-1-59 табл.2: землекоп 3 разр., электротрамбовка, 1 чел.${pneumatic} ${ENIR_LINK_NOTE}`,
+    };
+  }
+  if (/окраска|огрунтовк|обеспыливан|химическая очистка|грунтовк/u.test(text)) {
+    return {
+      crew: directoryCrew("painting"),
+      note: `ЕНиР Е8-1-15 табл.9: звено 3 маляров. ${ENIR_LINK_NOTE}`,
+    };
+  }
+  if (/очистка участка|уборка территор/u.test(text)) {
+    return {
+      crew: directoryCrew("siteCleanup"),
+      note: `ЕНиР Е20-1-255: 1 чел. ${ENIR_LINK_NOTE}`,
+    };
+  }
+  if (/конструкция сварная|металлическ\p{L}*\s+конструкц/u.test(text)) {
+    return {
+      crew: directoryCrew("weldedStructure"),
+      note: `ЕНиР Е5-1-6 табл.1: 4 чел. Машинист крана в ЗТм, в бригаду не входит. ${ENIR_LINK_NOTE}`,
+    };
+  }
+  if (/кронштейн|закладн|(?<![а-яё])полка/u.test(text)) {
+    return {
+      crew: directoryCrew("bracket"),
+      note: `ЕНиР Е5-1-18: 3 чел. ${ENIR_LINK_NOTE}`,
+    };
+  }
+  if (/лотк|водосброс|подножник|сборн\p{L}*\s+железобетон/u.test(text)) {
+    return {
+      crew: directoryCrew("precastTray"),
+      note: `ЕНиР Е4-1-20: 3 чел. Машинист крана отдельно, в бригаду не входит. ${ENIR_LINK_NOTE}`,
+    };
+  }
+  if (/стен подвалов|подпорных стен|монолит/u.test(text)) {
+    return {
+      crew: directoryCrew("monolithWall"),
+      note: `ЕНиР Е4-1-49: 2 чел. Низкая уверенность. ${ENIR_LINK_NOTE}`,
+    };
+  }
+  if (/электросварн|полиэтилен/u.test(text)) {
+    return {
+      crew: directoryCrew("polyethylene"),
+      note: `ЕНиР Е9-2-7: 2 чел. ${ENIR_LINK_NOTE}`,
+    };
+  }
+  if (/вл 6-10|проводов вл|вл 0,38|опор вл/u.test(text)) {
+    return {
+      crew: directoryCrew("overheadLine"),
+      note: "ТК I-4-10: 3 чел. Допущение, подтвердить ПТО.",
+    };
+  }
+  return null;
 }
 
 function heuristicCrew(name: string): BenchmarkCrewLine[] {
@@ -376,6 +459,7 @@ function planFromNormHours(input: {
   gesnHoursHint: number | null;
   crew: BenchmarkCrewLine[];
   crewSize?: number | null;
+  crewNote?: string | null;
 }): CommercialStagePlan | null {
   const hours = input.hours ?? 0;
   const shiftHours = input.hoursPerShift;
@@ -414,9 +498,12 @@ function planFromNormHours(input: {
     benchmarkSource: GPR_NORM_HOURS_SOURCE,
     benchmarkCrew: input.crew,
     gesnHoursHint: input.gesnHoursHint,
-    note: durationDays <= 1 && hours < crewSize * shiftHours * shifts
-      ? `Нормативных часов меньше одной смены на бригаду из ${crewSize} чел. Этап поставлен на 1 день. Срок ТЗ по строкам сметы не делится.`
-      : `Длительность = ceil(чел.-ч / (бригада ${crewSize} × ${shiftHours} ч × ${shifts} смены)) = ${durationDays} дн. Срок ТЗ по строкам сметы не делится.`,
+    note: [
+      durationDays <= 1 && hours < crewSize * shiftHours * shifts
+        ? `Нормативных часов меньше одной смены на бригаду из ${crewSize} чел. Этап поставлен на 1 день. Срок ТЗ по строкам сметы не делится.`
+        : `Длительность = ceil(чел.-ч / (бригада ${crewSize} × ${shiftHours} ч × ${shifts} смены)) = ${durationDays} дн. Срок ТЗ по строкам сметы не делится.`,
+      input.crewNote ?? "",
+    ].filter(Boolean).join(" "),
   };
 }
 
@@ -437,6 +524,7 @@ function planFromCustomerGraph(input: {
   shifts: number;
   gesnHoursHint: number | null;
   unitNote: string | null;
+  crewNote?: string | null;
 }): CommercialStagePlan {
   const crew = input.crewSize != null && input.crewSize > 0 ? input.crewSize : laborCrewSize(input.crewLines);
   const mechanized = !(input.labor > 0) && (input.machine > 0 || input.operator > 0);
@@ -452,7 +540,7 @@ function planFromCustomerGraph(input: {
     mechanized && statedMachines == null && durationDays != null ? "Число машин 1, допущение, подтвердить ПТО." : "",
     mechanized && durationDays == null && hours > 0 ? assumedMachineEstimate(hours, input.shiftHours, input.shifts) : "",
     !mechanized && hours > 0 && !heads ? "Нужна бригада: вид работ не распознан, численность не задана. Срок не посчитан и в итог графика не входит." : "",
-    !input.crewSize && !mechanized && heads ? "Типовая бригада, допущение, подтвердить ПТО." : "",
+    !input.crewSize && !mechanized && heads ? (input.crewNote ?? "Типовая бригада, допущение, подтвердить ПТО.") : "",
     input.unitNote ?? "",
     hours > 0 ? "Зима и север длительность не меняют. Производительность не пересчитана." : "",
   ].filter(Boolean).join(" ");
@@ -514,9 +602,11 @@ export function planCommercialStage(input: {
   const hoursPerShift = Number.isFinite(input.hoursPerShift) && (input.hoursPerShift ?? 0) > 0 ? input.hoursPerShift! : 11;
   const kind = matchSiteWorkKind(input.workName);
   const sitePreview = kind ? sitePlan(kind, input.workName, input.unit, input.volume, input.gesnHoursHint) : null;
+  const enir = enirCrewMatch(input.workName);
   const hoursCrew = sitePreview?.benchmarkCrew?.length
     ? sitePreview.benchmarkCrew
     : directoryCrewForCustomerHours(input.workName, input.workCode ?? "");
+  const crewNote = enir && sameCrew(hoursCrew, enir.crew) ? enir.note : null;
   if (input.customerHours) {
     const unitNote = sitePreview?.note?.startsWith("Единицы не совпадают") ? sitePreview.note : null;
     const labor = input.customerHours.labor;
@@ -534,6 +624,7 @@ export function planCommercialStage(input: {
       shifts,
       gesnHoursHint: input.gesnHoursHint,
       unitNote,
+      crewNote,
     });
   }
   const site = sitePreview;
@@ -568,8 +659,9 @@ export function planCommercialStage(input: {
     hoursPerShift,
     shifts,
     gesnHoursHint: input.gesnHoursHint,
-    crew: site?.benchmarkCrew ?? [],
+    crew: site?.benchmarkCrew?.length ? site.benchmarkCrew : (enir?.crew ?? []),
     crewSize: input.crewSize,
+    crewNote: site?.benchmarkCrew?.length ? null : enir?.note ?? null,
   });
   if (fromHours) return fromHours;
   const heuristic = planFromWorkHeuristic({
