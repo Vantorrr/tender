@@ -208,7 +208,8 @@ function money(value: ExcelJS.CellValue): number | null {
 
 function leadingNumber(text: string): number | null {
   const raw = text.replace(/\u2212/g, "-").trim();
-  const match = raw.match(/^(-?\d+(?:[.,]\d+)?)/u);
+  const grouped = raw.replace(/^(-?\d{1,3}(?:\s\d{3})+)(?=,|\s|[^\d]|$)/u, (all) => all.replace(/\s/g, ""));
+  const match = grouped.match(/^(-?\d+(?:[.,]\d+)?)/u);
   if (!match) return null;
   const number = Number(match[1].replace(",", "."));
   return Number.isFinite(number) ? number : null;
@@ -236,7 +237,7 @@ function isItemIndex(text: string): boolean {
 }
 
 function isCipher(text: string): boolean {
-  return /^(?:фир)?(?:фер|тер|гэсн|енир|ерм?|фссц|тссц|фсбц|фсэм|тсэм|сц)[\w.\-–]*/iu.test(fold(text));
+  return /^(?:фир)?(?:фссц|тссц|фсбц|фсэм|тсэм|гэсн|енир|фер|тер|ерм|ер|сц)(?:[.\-–]*\d)/iu.test(fold(text));
 }
 
 function isNamedResource(text: string): boolean {
@@ -280,7 +281,7 @@ function headerAround(ws: ExcelJS.Worksheet, row: number, width: number): boolea
   for (let probe = from; probe <= to; probe += 1) {
     joined += ` ${Array.from({ length: width }, (_, index) => ownText(ws, probe, index + 1)).join(" ")}`;
   }
-  return /объ[её]м|шифр|форма\s*4|наименован/iu.test(joined);
+  return /объ[её]м|форма\s*4/iu.test(joined);
 }
 
 function detectForm4(ws: ExcelJS.Worksheet): Form4Columns | null {
@@ -615,7 +616,7 @@ function hourStats(positions: LsrPosition[]): { laborHourSum: number; positionsW
 
 export function inspectLsrWorksheet(ws: ExcelJS.Worksheet): LsrInspect {
   const form4 = parseForm4Worksheet(ws);
-  if (form4?.positions.length || form4?.lookedLikeEstimate) {
+  if (form4?.positions.length) {
     const positionsBaseSum = roundTo(form4.positions.reduce((sum, position) => sum + (position.baseTotal ?? 0), 0), 2);
     const positionsCurrentSum = roundTo(form4.positions.reduce((sum, position) => sum + (position.currentTotal ?? 0), 0), 2);
     const discrepancyBase = form4.statedTotalBase == null ? null : roundTo(positionsBaseSum - form4.statedTotalBase, 2);
@@ -636,6 +637,22 @@ export function inspectLsrWorksheet(ws: ExcelJS.Worksheet): LsrInspect {
     return { ...report, comparison: comparisonText(report) };
   }
   const classic = parseLsrWorksheet(ws) ?? [];
+  if (!classic.length && form4?.lookedLikeEstimate) {
+    const report = {
+      positions: [],
+      lookedLikeEstimate: true,
+      reason: form4.reason,
+      statedTotalBase: form4.statedTotalBase,
+      statedTotalCurrent: form4.statedTotalCurrent,
+      positionsBaseSum: 0,
+      positionsCurrentSum: 0,
+      discrepancyBase: null,
+      discrepancyCurrent: null,
+      totals: form4.totals,
+      ...hourStats([]),
+    };
+    return { ...report, comparison: comparisonText(report) };
+  }
   const report = {
     positions: classic,
     lookedLikeEstimate: false,

@@ -7,7 +7,7 @@ import { closeDb, ensureReady, readAppData } from "@/server/db";
 import { analyzeUpload } from "@/server/grand-smeta";
 import { buildStagesFromEstimatePositions } from "@/lib/estimate-stages";
 import { inspectLsrWorkbook, reportLsrDirectory } from "@/server/lsr-sheet";
-import { createDocument, createManualProcurement, makeOfficialCalculationAndSchedule } from "@/server/repo";
+import { createDocument, createManualProcurement, makeOfficialCalculationAndSchedule, sendProcurementToCalculation } from "@/server/repo";
 import { saveUpload } from "@/server/uploads";
 import "./setup";
 
@@ -262,5 +262,67 @@ describe("form 4 local estimate", () => {
     expect(text.split("\n")[0]).toBe("файл\tпозиций\tпозиций с чел.-ч\tсумма чел.-ч\tсумма позиций\tВСЕГО по смете\tсверка");
     expect(text).toMatch(/б-смета\.xlsx\t8\t/);
     expect(text).toMatch(/расхождение сверки 0/);
+  });
+
+  it("keeps a grouped volume and a name that only starts like a cipher", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("ЛСР");
+    put(ws, 1, [[1, "Форма 4я"]]);
+    put(ws, 2, [[1, "ЛОКАЛЬНАЯ СМЕТА № 9"]]);
+    put(ws, 3, [[3, "Объем"], [2, "Шифр"]]);
+    put(ws, 4, Array.from({ length: 15 }, (_, index) => [index + 1, index + 1] as [number, number]));
+    put(ws, 6, [[1, 1], [2, "ФирЕР01-01-001"], [3, "1 234,5"], [12, 1000]]);
+    put(ws, 7, [[2, "Термоизоляция труб и ферма"], [3, "м"]]);
+    const report = await inspectLsrWorkbook(Buffer.from(await wb.xlsx.writeBuffer()));
+    expect(report.positions[0]).toMatchObject({
+      code: "ФирЕР01-01-001",
+      name: "Термоизоляция труб и ферма",
+      normQuantity: 1234.5,
+      quantity: 1234.5,
+      unit: "м",
+    });
+  });
+
+  it("still reads a classic row when numbered graphs sit above same-row units", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("ЛСР 15 граф");
+    put(ws, 3, [[5, "Объем"]]);
+    put(ws, 4, Array.from({ length: 15 }, (_, index) => [index + 1, index + 1] as [number, number]));
+    put(ws, 8, [[1, "№ п/п"], [2, "Обоснование"], [3, "Наименование работ и затрат"], [4, "Ед. изм."], [5, "Кол."], [6, "Стоимость единицы"], [8, "Общая стоимость"]]);
+    put(ws, 9, [[6, "Всего"], [8, "Всего"]]);
+    put(ws, 10, [[1, 1], [2, "ФЕР01-01-013"], [3, "Устройство щебеночного основания"], [4, "м3"], [5, 1200], [6, 1500], [8, 1_800_000]]);
+    put(ws, 11, [[1, "примечание к смете"]]);
+    put(ws, 12, [[1, "конец шапки"]]);
+    const report = await inspectLsrWorkbook(Buffer.from(await wb.xlsx.writeBuffer()));
+    expect({ n: report.positions.length, like: report.lookedLikeEstimate, reason: report.reason, name: report.positions[0]?.name ?? "" }).toEqual({
+      n: 1,
+      like: false,
+      reason: "",
+      name: "Устройство щебеночного основания",
+    });
+  });
+
+  it("does not reveal another organisation's estimate name before access is checked", async () => {
+    const bytes = await brokenForm4();
+    const analysis = await analyzeUpload("секрет-заказчика.xlsx", "xlsx", bytes, { useLlm: false, heavyOcr: false });
+    const foreign = createManualProcurement("u-beta-tender", { title: "Чужая смета", region: "Ямал" });
+    const procurement = readAppData().procurements.find((item) => item.id === foreign.id)!;
+    const stored = await saveUpload("foreign-lsr", "секрет-заказчика.xlsx", bytes);
+    createDocument("u-beta-tender", {
+      orgId: procurement.orgId,
+      procurementId: foreign.id,
+      title: "Секрет",
+      fileName: "секрет-заказчика.xlsx",
+      fileType: "xlsx",
+      category: "estimate",
+      storedPath: stored.storedPath,
+      prepared: analysis,
+    });
+    expect(() => sendProcurementToCalculation("u-ruk", foreign.id)).toThrow(/организац/);
+    try {
+      sendProcurementToCalculation("u-ruk", foreign.id);
+    } catch (error) {
+      expect(error instanceof Error ? error.message : "").not.toMatch(/секрет-заказчика/);
+    }
   });
 });

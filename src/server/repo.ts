@@ -3538,7 +3538,13 @@ export function sendProcurementToCalculation(
   actorId: string,
   procurementId: string
 ) {
-  const blocker = estimateParseBlocker(readAppData(), procurementId);
+  const visible = readAppData();
+  const actor = visible.users.find((user) => user.id === actorId);
+  if (!actor || actor.blocked) throw new Error("Пользователь не найден");
+  const procurement = visible.procurements.find((item) => item.id === procurementId);
+  if (!procurement) throw new Error("Закупка не найдена");
+  assertOrgAccess(actor, procurement.orgId, "закупки");
+  const blocker = estimateParseBlocker(visible, procurementId);
   if (blocker) throw new Error(blocker);
   return mutateAppData((data) => {
     const actor = actorUser(data, actorId);
