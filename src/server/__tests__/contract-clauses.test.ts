@@ -122,7 +122,8 @@ describe("contract clauses from the source document", () => {
     expect(review.remarks.map((remark) => remark.severity)).toEqual(["high", "high", "medium", "medium", "low"]);
     expect(penalty?.clause).toBe("12.1.1 · ОТВЕТСТВЕННОСТЬ СТОРОН; 12.2 · ОТВЕТСТВЕННОСТЬ СТОРОН");
     expect(penalty?.sourceExcerpt).toContain("0,4%");
-    expect(penalty?.sourceExcerpt).toContain("0,2%");
+    expect(penalty?.sourceExcerpt).toContain(penaltyParent);
+    expect(penalty?.clause).toContain("12.2 · ОТВЕТСТВЕННОСТЬ СТОРОН");
     expect(penalty?.sourceExcerpt).toContain("подлежащего зачету авансового платежа");
     expect(penalty?.sourceExcerpt.startsWith("-")).toBe(false);
     expect(advance?.sourceExcerpt).toContain(penaltyParent);
@@ -137,5 +138,83 @@ describe("contract clauses from the source document", () => {
     expect(court?.clause).toBe("14.1 · ПОДСУДНОСТЬ");
     expect(review.remarks.some((remark) => /СРОК40|20\.ГАРАНТИЙНЫЙ|_Toc/.test(remark.sourceExcerpt))).toBe(false);
     expect(review.remarks.some((remark) => remark.sourceExcerpt.trim() === penaltyTail)).toBe(false);
+  });
+
+  it("keeps a number on an empty paragraph, skips lawyer comments, and quotes the matching clause", async () => {
+    const rates = [
+      "Подрядчик нарушил сроки Работ, Демонтажных работ",
+      "0,1% за каждый день просрочки, если просрочка менее 15 к.д.;",
+      "0,2% за каждый день просрочки, если просрочка от 15 до 30 к.д.;",
+      "0,4% за каждый день просрочки, если просрочка 30 и более к.д.",
+      "Данное положение не признается отказом от договора.",
+      "Базис расчета неустойки:",
+    ];
+    const tail = "- подлежащего зачету авансового платежа,";
+    const suspension = "Заказчик вправе приостановить работы в одностороннем порядке.";
+    const refusalSentence = "Заказчик вправе отказаться от договора в одностороннем порядке при существенном нарушении.";
+    const longRefusal = `${refusalSentence} ${"Дальнейшие условия отказа повторяются и не меняют смысл этого пункта. ".repeat(18)}`;
+    const shortRefusal = "Заказчик вправе отказаться от договора в одностороннем порядке при просрочке.";
+    const paragraph = (text: string, options?: { ilvl?: number; style?: string }) => {
+      const escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      const style = options?.style ? `<w:pStyle w:val="${options.style}"/>` : "";
+      const num = options?.ilvl == null ? "" : `<w:numPr><w:ilvl w:val="${options.ilvl}"/><w:numId w:val="40"/></w:numPr>`;
+      const props = style || num ? `<w:pPr>${style}${num}</w:pPr>` : "";
+      const run = text ? `<w:r><w:t xml:space="preserve">${escaped}</w:t></w:r>` : "";
+      return `<w:p>${props}${run}</w:p>`;
+    };
+    const body = [
+      paragraph("ОТВЕТСТВЕННОСТЬ СТОРОН", { ilvl: 0, style: "1" }),
+      paragraph("", { style: "SL0CommentSimplawyer" }),
+      paragraph("Нарушение", { style: "SL0CommentSimplawyer" }),
+      paragraph("Неустойка", { style: "SL0CommentSimplawyer" }),
+      paragraph("", { ilvl: 1 }),
+      ...rates.map((line) => paragraph(line, { style: "SL0TextSimplawyer" })),
+      paragraph("Сумма к оплате уменьшается на величину:", { ilvl: 1 }),
+      paragraph(tail),
+      paragraph("ОПЛАТА", { ilvl: 0, style: "1" }),
+      paragraph("Оплата производится в течение 15 рабочих дней после приёмки."),
+      paragraph("РАСТОРЖЕНИЕ", { ilvl: 0, style: "1" }),
+      paragraph(suspension, { ilvl: 1 }),
+      paragraph(longRefusal, { ilvl: 1 }),
+      paragraph(shortRefusal, { ilvl: 1 }),
+    ].join("");
+    const numbering = `<?xml version="1.0" encoding="UTF-8"?>
+      <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:abstractNum w:abstractNumId="10">
+          <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+          <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1.%2."/></w:lvl>
+        </w:abstractNum>
+        <w:num w:numId="40"><w:abstractNumId w:val="10"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="21"/></w:lvlOverride></w:num>
+      </w:numbering>`;
+    const zip = new JSZip();
+    zip.file("word/document.xml", `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`);
+    zip.file("word/numbering.xml", numbering);
+    const rows = await parseDocxNumberedParagraphs(Buffer.from(await zip.generateAsync({ type: "nodebuffer" })));
+    expect(rows?.find((row) => row.clause === "21.1" && row.text === "")).toBeTruthy();
+    expect(rows?.filter((row) => row.comment).map((row) => row.text)).toEqual(["Нарушение", "Неустойка"]);
+    const review = parseContractParagraphs(assembleContractClauses(rows ?? []));
+    const penalty = review.remarks.find((remark) => remark.text.startsWith("Штраф или пеня"));
+    const advance = review.remarks.find((remark) => remark.text === "Аванс");
+    const refusal = review.remarks.find((remark) => remark.text.startsWith("Право одностороннего"));
+    const payment = review.remarks.find((remark) => remark.text.startsWith("Срок и порядок оплаты"));
+    expect(penalty?.clause).toBe("21.1 · ОТВЕТСТВЕННОСТЬ СТОРОН");
+    expect(penalty?.sourceExcerpt.startsWith("Подрядчик нарушил сроки Работ")).toBe(true);
+    expect(penalty?.sourceExcerpt).toContain("0,1%");
+    expect(penalty?.sourceExcerpt).toContain("0,2%");
+    expect(penalty?.sourceExcerpt).toContain("0,4%");
+    expect(penalty?.sourceExcerpt).not.toMatch(/Нарушение|Неустойка/);
+    expect(advance?.clause).toBe("21.2 · ОТВЕТСТВЕННОСТЬ СТОРОН");
+    expect(advance?.sourceExcerpt.startsWith("Сумма к оплате")).toBe(true);
+    expect(advance?.sourceExcerpt).toContain("подлежащего зачету авансового платежа");
+    expect(advance?.sourceExcerpt.startsWith("-")).toBe(false);
+    expect(payment?.clause).toBe("ОПЛАТА");
+    expect(refusal?.clause).toContain("23.2 · РАСТОРЖЕНИЕ");
+    expect(refusal?.clause).toContain("23.3 · РАСТОРЖЕНИЕ");
+    expect(refusal?.clause).not.toMatch(/23\.1\b/);
+    expect(refusal?.sourceExcerpt.startsWith(refusalSentence)).toBe(true);
+    expect(refusal?.sourceExcerpt.endsWith(".…")).toBe(true);
+    expect(refusal?.sourceExcerpt).not.toContain("приостановить");
+    expect(refusal?.sourceExcerpt.length).toBeLessThanOrEqual(901);
+    expect(review.remarks.some((remark) => remark.sourceExcerpt.trim() === tail || remark.sourceExcerpt.trim() === "Нарушение" || remark.sourceExcerpt.trim() === "Неустойка")).toBe(false);
   });
 });

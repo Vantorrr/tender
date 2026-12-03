@@ -4,7 +4,6 @@
  * remarks with source excerpts. Empty/short input → no invented risks.
  */
 
-import { clipAtSentence } from "@/lib/analytical-note";
 import type { RiskRemark } from "@/lib/types";
 import { CONTRACT_CHECKLIST, parseContractChecklist } from "@/lib/wave23";
 import { completeJson, modelConfigured } from "@/server/openrouter";
@@ -25,7 +24,7 @@ type Rule = {
 const RULES: Rule[] = [
   {
     id: "penalty-daily",
-    pattern: /(?:штраф|неустойк|пен\p{L}*)[^.\n]{0,180}(?:в\s+сутки|за\s+каждый\s+день)|(?:в\s+сутки|за\s+каждый\s+день)[^.\n]{0,80}(?:штраф|неустойк|пен)/iu,
+    pattern: /(?:штраф|неустойк|пен\p{L}*)[\s\S]{0,500}?(?:в\s+сутки|за\s+каждый\s+день)|(?:в\s+сутки|за\s+каждый\s+день)[\s\S]{0,500}?(?:штраф|неустойк|пен)|0,\d+\s*%[\s\S]{0,160}?за\s+каждый\s+день/iu,
     text: "Штраф или пеня со ставкой в сутки",
     severity: "high",
   },
@@ -49,7 +48,7 @@ const RULES: Rule[] = [
   },
   {
     id: "unilateral",
-    pattern: /односторонн\p{L}*\s+(?:отказ|расторжен)|в\s+одностороннем\s+порядке/iu,
+    pattern: /односторонн\p{L}*\s+(?:отказ|расторжен)|(?:отказ|расторг)\p{L}{0,16}.{0,160}?односторонн|односторонн\p{L}*.{0,80}?(?:отказ|расторг)/iu,
     text: "Право одностороннего отказа или расторжения",
     severity: "high",
   },
@@ -99,6 +98,8 @@ export type ClauseRow = {
   clause?: string | null;
   ilvl?: number | null;
   toc?: boolean;
+  /** Lawyer-comment style. Not part of the clause. */
+  comment?: boolean;
 };
 
 const QUOTE_LIMIT = 900;
@@ -127,8 +128,12 @@ function sectionTitle(text: string): string {
   return text.replace(/^\d+(?:\.\d+)*[.)\s]*/u, "").trim() || text;
 }
 
-function isDashContinuation(text: string): boolean {
-  return /^[-–—•](?:\s|$)/u.test(text) || /^[а-яё]\)/iu.test(text);
+function isTail(text: string): boolean {
+  return /^[-–—−•·▪◦]\s*/u.test(text) || /^[а-яё]\)/iu.test(text);
+}
+
+function decimalClause(value: string | null | undefined): string | null {
+  return value && /^\d+(?:\.\d+)*$/u.test(value) ? value : null;
 }
 
 const PROGRAM_TEXT = /проверьте цитаты|не юридическ|разбор docx|ии-анализ недоступен|это не замена юридическ|служебн\p{L}*\s+текст/iu;
@@ -148,8 +153,9 @@ export function needsCustomerChoice(paragraph: string): boolean {
 }
 
 /**
- * One clause is a numbered paragraph plus its continuations and deeper subpoints.
- * A contents line and a section heading do not become a quote.
+ * A numbered paragraph, including an empty one, owns the following text
+ * until the next numbered paragraph or heading. Comment styles and blank
+ * lines are skipped. A dash tail stays with the nearest clause above.
  */
 export function assembleContractClauses(rows: ClauseRow[]): ContractParagraph[] {
   const clauses: ContractParagraph[] = [];
@@ -170,23 +176,29 @@ export function assembleContractClauses(rows: ClauseRow[]): ContractParagraph[] 
   };
   for (const row of rows) {
     const text = row.text.replace(/\s+/gu, " ").trim();
-    if (!text || row.toc || isTableOfContentsLine(text) || isProgramContractText(text)) continue;
-    const numbered = row.clause && /^\d+(?:\.\d+)*$/u.test(row.clause) ? row.clause : clauseNumberOf(text);
-    const heading = (row.ilvl === 0 || row.ilvl == null) && looksLikeSectionHeading(text);
+    if (row.comment) continue;
+    if (row.toc || (text && (isTableOfContentsLine(text) || isProgramContractText(text)))) continue;
+    const numbered = decimalClause(row.clause) ?? (text ? clauseNumberOf(text) : null);
+    if (!text && !numbered) continue;
+    const heading = Boolean(text) && (row.ilvl === 0 || row.ilvl == null) && looksLikeSectionHeading(text);
     if (heading) {
       flush();
       section = sectionTitle(text);
       continue;
     }
-    const child = Boolean(current && numbered && row.ilvl != null && current.ilvl != null && row.ilvl > current.ilvl);
-    const continuation = Boolean(current && (isDashContinuation(text) || child || (row.ilvl == null && !numbered && /^[а-яё]/u.test(text))));
-    if (numbered && !continuation) {
-      flush();
-      current = { clause: numbered, section, ilvl: row.ilvl ?? null, parts: [{ text, clause: numbered }] };
+    const tail = Boolean(text && isTail(text));
+    const lowerFragment = Boolean(text && /^[а-яё]/u.test(text));
+    if (current && text && (tail || (numbered && lowerFragment))) {
+      current.parts.push({ text, ...(numbered ? { clause: numbered } : {}) });
       continue;
     }
-    if (current && continuation) {
-      current.parts.push({ text, ...(numbered ? { clause: numbered } : {}) });
+    if (numbered) {
+      flush();
+      current = { clause: numbered, section, ilvl: row.ilvl ?? null, parts: text ? [{ text, clause: numbered }] : [] };
+      continue;
+    }
+    if (current && text && (current.ilvl != null || lowerFragment)) {
+      current.parts.push({ text });
       continue;
     }
     flush();
@@ -263,16 +275,30 @@ function clauseLabel(points: string[], section?: string): string {
   return section ? `${numbers} · ${section}` : numbers;
 }
 
-function quoteOf(excerpts: string[]): string {
-  const joined = excerpts.join(" ");
-  if (joined.length <= QUOTE_LIMIT) return joined;
-  return clipAtSentence(joined, QUOTE_LIMIT).text;
+const ABBREVIATION_PERIOD = /(?:^|\s)(?:к\.д|т\.д|т\.п|т\.е|пр|ст|см|мм|руб|коп|тыс|млн|ул|стр|рис|табл|п|г|д)\.$/iu;
+
+/** Cut at the last sentence end inside the limit and mark the cut. */
+export function clipQuote(text: string, limit = QUOTE_LIMIT): string {
+  const clean = text.replace(/\s+/gu, " ").trim();
+  if (clean.length <= limit) return clean;
+  const window = clean.slice(0, limit + 1);
+  let best = -1;
+  for (const match of window.matchAll(/[.!?](?=\s)/gu)) {
+    const at = match.index ?? -1;
+    if (at < 8 || at >= limit) continue;
+    if (match[0] === "." && ABBREVIATION_PERIOD.test(window.slice(Math.max(0, at - 8), at + 1))) continue;
+    best = at;
+  }
+  if (best >= 8) return `${clean.slice(0, best + 1).trim()}…`;
+  const word = window.lastIndexOf(" ");
+  if (word > 40) return `${clean.slice(0, word).trim()}…`;
+  return `${clean.slice(0, limit).trim()}…`;
 }
 
 const SEVERITY_ORDER: Record<RiskRemark["severity"], number> = { high: 0, medium: 1, low: 2 };
 
 export function parseContractParagraphs(paragraphs: ContractParagraph[]): RiskParseResult {
-  type Group = { rule: Rule; choice: boolean; labels: string[]; excerpts: string[]; order: number };
+  type Group = { rule: Rule; choice: boolean; labels: string[]; quote: string; order: number };
   const groups = new Map<string, Group>();
   let order = 0;
   for (const paragraph of paragraphs) {
@@ -285,12 +311,11 @@ export function parseContractParagraphs(paragraphs: ContractParagraph[]): RiskPa
       const label = clauseLabel(pointsFor(rule, paragraph), paragraph.section);
       let group = groups.get(rule.id);
       if (!group) {
-        group = { rule, choice: false, labels: [], excerpts: [], order: order++ };
+        group = { rule, choice: false, labels: [], quote: paragraph.text, order: order++ };
         groups.set(rule.id, group);
       }
       if (needsCustomerChoice(paragraph.text)) group.choice = true;
       if (label && !group.labels.includes(label)) group.labels.push(label);
-      if (!group.excerpts.includes(paragraph.text)) group.excerpts.push(paragraph.text);
     }
   }
   const remarks: ParsedRiskRemark[] = [...groups.values()]
@@ -300,7 +325,7 @@ export function parseContractParagraphs(paragraphs: ContractParagraph[]): RiskPa
       const clause = group.labels.filter(Boolean).join("; ");
       return {
         text: group.choice ? `${group.rule.text}. Нужно выбрать` : group.rule.text,
-        sourceExcerpt: quoteOf(group.excerpts),
+        sourceExcerpt: clipQuote(group.quote),
         ...(clause ? { clause } : {}),
         status: "otkryto" as const,
         severity: group.rule.severity,

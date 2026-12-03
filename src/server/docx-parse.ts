@@ -53,6 +53,8 @@ export type NumberedDocxParagraph = {
   /** Latest level-0 heading, the section title. */
   section: string;
   toc: boolean;
+  /** Paragraph style contains Comment, for example SL0CommentSimplawyer. */
+  comment: boolean;
 };
 
 function stripXml(raw: string): string {
@@ -161,9 +163,10 @@ export async function parseDocxNumberedParagraphs(buf: Buffer): Promise<Numbered
       const numPr = props.match(/<w:numPr\b[\s\S]*?<\/w:numPr>/u)?.[0] ?? "";
       const ilvl = numPr ? Number(xmlAttr(numPr, "ilvl") ?? "0") : null;
       const numId = numPr ? xmlAttr(numPr, "numId") : null;
+      const comment = /comment/i.test(xmlAttr(props, "pStyle") ?? "");
       const raw = paragraphRawText(block);
       const text = raw.replace(/[ \t\r\n]+/gu, " ").trim();
-      const toc = paragraphLooksLikeToc(block, raw);
+      const toc = !comment && paragraphLooksLikeToc(block, raw);
       let clause: string | null = null;
       if (!toc && numId && numId !== "0" && ilvl != null && definitions.has(numId)) {
         const levels = definitions.get(numId)!;
@@ -179,15 +182,16 @@ export async function parseDocxNumberedParagraphs(buf: Buffer): Promise<Numbered
         if (/^\d+(?:\.\d+)*$/u.test(formatted)) clause = formatted;
       }
       if (!text && !clause) continue;
-      const heading = !toc && (ilvl === 0 || ilvl == null) && looksLikeSectionHeading(text);
+      const heading = !toc && !comment && Boolean(text) && (ilvl === 0 || ilvl == null) && looksLikeSectionHeading(text);
       if (heading) section = text.replace(/^\d+(?:\.\d+)*[.)\s]*/u, "").trim() || text;
       paragraphs.push({
         index: paragraphs.length + 1,
         text,
-        clause: toc ? null : clause,
+        clause: toc || comment ? null : clause,
         ilvl,
-        section: toc ? "" : section,
+        section: toc || comment ? "" : section,
         toc,
+        comment,
       });
     }
     return paragraphs;
