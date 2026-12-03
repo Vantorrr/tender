@@ -5,6 +5,7 @@ import {
   patchScheduleResourceAndSync,
   setStagePredecessor,
   shiftGprStage,
+  recalculateGprSchedule,
   updateSchedule,
 } from "@/server/repo";
 import { assertGprWrite } from "@/server/acl";
@@ -25,7 +26,7 @@ export async function PATCH(req: Request) {
     const body = (await req.json()) as {
       id?: string;
       patch?: Partial<GprSchedule>;
-      action?: "shiftStage" | "patchResource" | "deleteStage" | "setPredecessor" | "applyAcceleration";
+      action?: "shiftStage" | "patchResource" | "deleteStage" | "setPredecessor" | "applyAcceleration" | "recalculateSchedule";
       lever?: "shift" | "mechanism";
       dependsOn?: string | null;
       stageId?: string;
@@ -45,6 +46,11 @@ export async function PATCH(req: Request) {
     };
     if (!body.id) return json({ error: "Нужен id" }, 400);
     try {
+      if (body.action === "recalculateSchedule") {
+        assertGprWrite(user);
+        recalculateGprSchedule(user.id, body.id);
+        return json(getBootstrap(user));
+      }
       if (body.action === "applyAcceleration") {
         if (body.lever !== "shift" && body.lever !== "mechanism") {
           return json({ error: "Нужен рычаг: смена или механизм" }, 400);

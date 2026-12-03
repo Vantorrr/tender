@@ -20,6 +20,7 @@ import {
   type ShiftOutputCandidate,
 } from "@/lib/commercial-packages";
 import { buildStagesFromEstimatePositions } from "@/lib/estimate-stages";
+import { directoryCrew } from "@/lib/crew-benchmarks";
 import { hoursOnPositions } from "@/lib/estimate-norm-hours";
 import type { CalcPosition } from "@/lib/types";
 
@@ -113,6 +114,11 @@ describe("commercial package duration", () => {
     };
     expect(file.dailyNormsAndCrewBenchmarks.orchMountedPerDay_fromTimeStudy).toBe(4);
     expect(file.dailyNormsAndCrewBenchmarks.pipeline.fourWeldersMetersPerDay).toBe(120);
+    const seeded = JSON.parse(fs.readFileSync(path.join(process.cwd(), "fixtures/client-norms/04-foto-rabochego-dnya-i-potrebnost-uchastkov.json"), "utf8")) as {
+      crewBenchmarks: { drilling: Array<{ role: string; count: number; kind: string }> };
+    };
+    expect(seeded.crewBenchmarks.drilling).toEqual(directoryCrew("drilling"));
+    expect(Math.max(...directoryCrew("drilling").filter((line) => line.kind === "labor").map((line) => line.count))).toBe(2);
     expect(matchSiteWorkKind("Монтаж трубы")).toBe("pipe");
     expect(matchSiteWorkKind("Бурение скважин")).toBe("drilling");
     expect(matchSiteWorkKind("Монтаж ОРЧ")).toBe("orch");
@@ -282,6 +288,19 @@ describe("commercial package duration", () => {
     expect(drilling.benchmarkSource).toMatch(/Нормативные часы сметы/);
     expect(drilling.note).toMatch(/не делится/);
     expect(drilling.benchmarkCrew.some((line) => line.role === "Экскаватор")).toBe(true);
+    const overridden = planCommercialStage({
+      workName: "Бурение скважин диаметром 450 мм",
+      unit: "м",
+      volume: 716,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      normHours: 2648.0544,
+      crewSize: 4,
+      lookups: [],
+      gesnHoursHint: 40,
+    });
+    expect(overridden.durationDays).toBeCloseTo(2648.0544 / (4 * 22), 5);
+    expect(overridden.mechanismCount).toBe(4);
 
     const short = planCommercialStage({
       workName: "Заполнение раствором пустот между стенкой скважины и телом сваи",

@@ -711,6 +711,10 @@ export interface GprStage {
   durationNote?: string | null;
   /** Why the stage sits in its phase when the name did not say (needs a human check). */
   phaseNote?: string | null;
+  /** The user typed this headcount. A GPR rebuild keeps it. */
+  crewSizeManual?: boolean;
+  /** The user typed the daily output. A GPR rebuild keeps it. */
+  outputManual?: boolean;
 }
 
 export interface WorkCalendar {
@@ -741,6 +745,8 @@ export interface GprSchedule {
    * Absent means the saved schedule had no parsed deadline.
    */
   deadline?: { start: string; end: string } | null;
+  /** Absent on graphs saved before section order, FS links and crew duration. */
+  scheduleLogic?: "sections-fs-crew";
 }
 
 export interface MoneyPayment {

@@ -294,6 +294,22 @@ export default function GprDetailPage() {
             <Button variant="outline" disabled={materialsImportBusy} onClick={() => materialsFileRef.current?.click()}>
               Загрузить материалы XLSX
             </Button>
+            {userHasSection(user, "gpr") ? (
+              <Button
+                variant="outline"
+                data-testid="gpr-recalculate"
+                onClick={() => {
+                  void api("/api/gpr", {
+                    method: "PATCH",
+                    body: JSON.stringify({ id: schedule.id, action: "recalculateSchedule" }),
+                  }).then(() => refresh())
+                    .then(() => toast.success("ГПР пересчитан. Деньги расчёта не менялись"))
+                    .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Не удалось пересчитать ГПР"));
+                }}
+              >
+                Пересчитать ГПР
+              </Button>
+            ) : null}
             <Button
               variant="outline"
               onClick={() => {
@@ -348,6 +364,12 @@ export default function GprDetailPage() {
             ))}
           </div>
         </section>
+      ) : null}
+
+      {schedule.scheduleLogic !== "sections-fs-crew" ? (
+        <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950" data-testid="gpr-old-logic-banner">
+          График построен старой логикой. «Пересчитать ГПР» заново ставит связи, фазы и бригаду. Введённая численность и выработка сохраняются, деньги расчёта не меняются.
+        </div>
       ) : null}
 
       {isT25uTestId(schedule.id) || isT25uTestTitle(schedule.title) ? (
@@ -758,7 +780,7 @@ export default function GprDetailPage() {
                   updateSchedule(schedule.id, {
                     stages: schedule.stages.map((s) => {
                       if (s.id !== stage.id) return s;
-                      const next = { ...s, crewSize: crew };
+                      const next = { ...s, crewSize: crew, crewSizeManual: true };
                       const hours = next.formulaVolume;
                       const shiftHours = next.outputPerShift11h ?? schedule.calendar?.hoursPerShift ?? 11;
                       const shifts = next.durationShifts ?? schedule.calendar?.shiftsPerDay ?? 2;
@@ -793,7 +815,7 @@ export default function GprDetailPage() {
                     const volume = stage.formulaVolume ?? stage.planVolume ?? 0;
                     updateSchedule(schedule.id, {
                       stages: schedule.stages.map((item) => item.id === stage.id
-                        ? { ...item, dailyOutput: perDay, ...(volume > 0 ? { durationDays: volume / perDay } : {}) }
+                        ? { ...item, dailyOutput: perDay, outputManual: true, ...(volume > 0 ? { durationDays: volume / perDay } : {}) }
                         : item),
                     });
                   }}

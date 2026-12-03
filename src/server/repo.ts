@@ -3163,6 +3163,7 @@ export function createProcurementSchedule(
       if (opts?.replaceUntagged && calendar) existing.calendar = calendar;
       else if (!existing.calendar && calendar) existing.calendar = calendar;
       existing.assumptions = withMissingDatesNote(commercialScheduleNotes(derived), Boolean(period));
+      existing.scheduleLogic = "sections-fs-crew";
       outcome = "estimate";
       audit(data, actorId, "update", "gpr", existing.id, "Заготовка графика заменена длительностью по выработке");
       return data;
@@ -3190,8 +3191,7 @@ export function createProcurementSchedule(
       ensureStageResources({
         id: `gs-${Date.now() + 1}`,
         name: "Основные работы",
-        start: anchor,
-        end: anchor,
+        ...scheduleAfterPredecessor(anchor, 1),
         sequence: 2,
         dependsOn: stage1,
         dependencyType: "FS",
@@ -3217,6 +3217,7 @@ export function createProcurementSchedule(
             "Состав и количество ресурсов не подтверждены: заполните строки перед использованием итогов",
           ], Boolean(period)),
       stages: stampAuthor(derived.length ? derived : placeholderStages),
+      scheduleLogic: "sections-fs-crew",
       updatedAt: now,
     });
     procurement.gprId = gid;
@@ -3225,6 +3226,82 @@ export function createProcurementSchedule(
     return data;
   });
   return { outcome };
+}
+
+function mergeGprManualEdits(fresh: GprStage[], previous: GprStage[]): GprStage[] {
+  return fresh.map((stage) => {
+    const prev = previous.find((item) => item.name === stage.name && (item.sectionName ?? "") === (stage.sectionName ?? ""));
+    if (!prev) return stage;
+    const next: GprStage = { ...stage };
+    if (prev.resources?.length && next.resources?.length) {
+      next.resources = next.resources.map((resource) => {
+        const old = prev.resources?.find((item) => item.name === resource.name && item.unit === resource.unit);
+        return old && old.rate != null ? { ...resource, rate: old.rate } : resource;
+      });
+    }
+    const crewDiffers = (prev.crewSize ?? 0) > 0 && prev.crewSize !== next.crewSize;
+    const typedCrew = Boolean(prev.crewSizeManual) || crewDiffers;
+    if (typedCrew && (prev.crewSize ?? 0) > 0) {
+      next.crewSize = prev.crewSize;
+      next.crewSizeManual = true;
+      const normHours = (next.benchmarkSource ?? "").startsWith("Нормативные часы");
+      const hours = next.formulaVolume ?? 0;
+      const shiftHours = next.outputPerShift11h ?? 0;
+      const shifts = next.durationShifts ?? 0;
+      if (normHours && hours > 0 && shiftHours > 0 && shifts > 0) {
+        const raw = hours / ((prev.crewSize ?? 0) * shiftHours * shifts);
+        next.durationDays = raw < 1 ? 1 : raw;
+        next.mechanismCount = prev.crewSize;
+        next.durationBasis = "output_shift";
+      }
+    }
+    const estimateOutput = (prev.benchmarkSource ?? "").startsWith("Оценка без источника") || prev.durationBasis === "site_daily";
+    const outputDiffers = (prev.dailyOutput ?? 0) > 0 && prev.dailyOutput !== next.dailyOutput;
+    const typedOutput = Boolean(prev.outputManual) || (estimateOutput && outputDiffers);
+    if (typedOutput && (prev.dailyOutput ?? 0) > 0) {
+      next.dailyOutput = prev.dailyOutput;
+      next.outputManual = true;
+      const freshEstimate = (next.benchmarkSource ?? "").startsWith("Оценка без источника") || next.durationBasis === "site_daily";
+      if (freshEstimate && (next.formulaVolume ?? 0) > 0) {
+        next.durationDays = (next.formulaVolume ?? 0) / (prev.dailyOutput ?? 1);
+        if (prev.benchmarkSource?.startsWith("Оценка без источника")) next.benchmarkSource = prev.benchmarkSource;
+      }
+    }
+    return next;
+  });
+}
+
+/** Rebuild dates and durations. Does not recompute the calculation cost. */
+export function recalculateGprSchedule(actorId: string, scheduleId: string) {
+  mutateAppData((data) => {
+    const actor = actorUser(data, actorId);
+    assertGprWrite(actor);
+    const schedule = data.schedules.find((item) => item.id === scheduleId);
+    if (!schedule) throw new Error("ГПР не найден");
+    assertOrgAccess(actor, schedule.orgId, "ГПР");
+    const procurement = data.procurements.find((item) => item.id === schedule.procurementId);
+    const draft = data.calculations.find((item) => item.id === schedule.calculationId && item.kind !== "customer_original");
+    const now = new Date().toISOString();
+    const period = procurement ? procurementScheduleWindow(data, procurement, now.slice(0, 10)) : schedule.deadline;
+    const org = data.organizations.find((item) => item.id === schedule.orgId);
+    const profileCalendar = calendarForNewSchedule(resolveTenderLogicSettings(org).shiftProfile);
+    const calendar = profileCalendar ?? schedule.calendar;
+    if (profileCalendar) schedule.calendar = profileCalendar;
+    const hints = procurement ? normHoursFromProcurementFiles(data, procurement.id, draft?.positions ?? []) : [];
+    const derived = draft ? buildDraftStagesFromEstimate(draft.positions ?? [], now, period ?? null, calendar, hints) : [];
+    const rebuilt = derived.length ? mergeGprManualEdits(derived, schedule.stages) : schedule.stages.map((stage) => ({ ...stage }));
+    schedule.stages = repositionByDependencies(rebuilt, calendar?.weekendDays ?? []).map((stage, index) => ({
+      ...stage,
+      sequence: index + 1,
+      createdBy: stage.createdBy ?? actorId,
+    }));
+    schedule.scheduleLogic = "sections-fs-crew";
+    schedule.updatedAt = now;
+    schedule.version = (schedule.version ?? 1) + 1;
+    audit(data, actorId, "update", "gpr", scheduleId, "Пересчёт ГПР по связям и бригаде. Деньги расчёта не менялись");
+    return data;
+  });
+  return readAppData();
 }
 
 /**

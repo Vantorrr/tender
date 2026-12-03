@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { repositionByDependencies } from "@/lib/commercial-packages";
+import { ganttMark, repositionByDependencies } from "@/lib/commercial-packages";
 
 type Row = Parameters<typeof repositionByDependencies>[0][number];
 
@@ -34,6 +34,22 @@ describe("repositionByDependencies", () => {
     const out = repositionByDependencies(rows, [0, 6]);
     expect(out[0].end).toBe("2026-12-08");
     expect(out[1].start).toBe("2026-12-09");
+  });
+
+  it("moves a stage that has only an FS link onto the next day", () => {
+    const out = repositionByDependencies([
+      { id: "prep", start: "2026-11-26", end: "2026-11-26" },
+      { id: "work", start: "2026-11-26", end: "2026-11-26", dependsOn: "prep", dependencyType: "FS" },
+    ], []);
+    expect(out[0]).toMatchObject({ start: "2026-11-26", end: "2026-11-26" });
+    expect(out[1]).toMatchObject({ start: "2026-11-27", end: "2026-11-27" });
+  });
+
+  it("hatches a missing norm, a missing crew and an unsourced estimate", () => {
+    expect(ganttMark({ durationBasis: "unconfirmed", durationNote: "Нет нормы выработки" })).toBe("no-norm");
+    expect(ganttMark({ durationNote: "Нужна бригада: в смете есть чел.-ч" })).toBe("needs-crew");
+    expect(ganttMark({ benchmarkSource: "Оценка без источника: 60 м/день" })).toBe("estimate");
+    expect(ganttMark({ durationBasis: "output_shift" })).toBe("none");
   });
 
   it("leaves stages without a duration basis alone and survives a cycle", () => {
