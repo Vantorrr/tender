@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatDateTime } from "@/lib/format";
 import { visibleProcurementNumber } from "@/lib/pipeline";
+import { documentListStatus } from "@/lib/roles";
 import { useStore } from "@/lib/store";
 import { BatchUploadZone } from "@/components/batch-upload-zone";
 import { runUploadQueue, uploadBatchLabel } from "@/lib/upload-queue";
@@ -174,6 +175,7 @@ export default function DokumentyPage() {
               title={d.title}
               subtitle={`${d.fileName} · ${d.fileType.toUpperCase()}`}
               status={d.status}
+              statusLabel={/\.gsfx$/i.test(d.fileName) ? documentListStatus(d.fileName, d.status) : undefined}
               meta={
                 <div className="space-y-1">
                   <div>Версий: {d.versions.length}</div>

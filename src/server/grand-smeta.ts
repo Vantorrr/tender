@@ -8,7 +8,7 @@ import { refineNote } from "@/server/model-note";
 import { protectNumericDots, restoreNumericDots } from "@/lib/sentences";
 import { extractDocumentText, ocrConfigured } from "@/server/ocr";
 import { isNumericUnit } from "@/lib/estimate-noise";
-import { parseLsrWorkbook } from "@/server/lsr-sheet";
+import { inspectLsrWorkbook, parseLsrWorkbook } from "@/server/lsr-sheet";
 import { readZipEntries } from "@/server/safe-archive";
 import type {
   CardStatus,
@@ -871,12 +871,12 @@ function analyzeGsfx(fileName: string, buf: Buffer): UploadAnalysis {
   }
   return {
     title: fileName.replace(/\.gsfx$/i, "") || fileName,
-    analyticalNote: `Контейнер ГРАНД-Смета (.gsfx) сохранён одним файлом. Properties.txt, Data.xml и Data.sign не выносятся отдельными документами и не считаются ошибкой разбора.${inside} Для строк сметы используйте выгрузку .xlsx или .pdf, если она лежит рядом.`,
+    analyticalNote: `Формат .gsfx не поддерживается, нужна xlsx-версия. Контейнер ГРАНД-Смета сохранён одним файлом. Properties.txt, Data.xml и Data.sign не выносятся отдельными документами и не считаются ошибкой разбора.${inside}`,
     citations: [],
     highlights: [{
       id: "h-gsfx",
-      text: "Формат ГРАНД-Смета .gsfx",
-      reason: "Служебные файлы контейнера оставлены внутри. Это не ошибка извлечения.",
+      text: "формат не поддерживается, нужна xlsx-версия",
+      reason: "Служебные файлы контейнера оставлены внутри. Для строк сметы нужна выгрузка xlsx.",
       severity: "info",
       page: 1,
     }],
@@ -1214,7 +1214,38 @@ async function analyzeGenericWorkbook(fileName: string, buf: Buffer): Promise<Up
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buf as unknown as ExcelJS.Buffer);
   const rows: Array<{ sheet: string; row: number; text: string; lastCol: number; priority: number }> = [];
-  const lsrPositions = await parseLsrWorkbook(buf);
+  const lsrReport = await inspectLsrWorkbook(buf);
+  if (lsrReport.lookedLikeEstimate && !lsrReport.positions.length) {
+    const reason = lsrReport.reason || "нет позиций с количеством и единицей";
+    return {
+      title: fileName.replace(/\.[^.]+$/, ""),
+      analyticalNote: `не удалось разобрать смету «${fileName}»: ${reason}`,
+      citations: [],
+      highlights: [{
+        id: "h-lsr-unparsed",
+        text: "не удалось разобрать смету",
+        reason,
+        severity: "warning",
+        page: 1,
+      }],
+      status: "trebuet_proverki",
+      analysis: {
+        vendor: "Локальная смета",
+        region: "",
+        zone: "",
+        estimateNumber: "",
+        workName: "",
+        basis: "",
+        priceLevel: "",
+        costThousand: null,
+        positionCount: 0,
+        profileMatch: false,
+        parseError: reason,
+      },
+      positions: [],
+    };
+  }
+  const lsrPositions = lsrReport.positions;
   const positions: GrandPosition[] = [];
   const preferredMaterialPositions: GrandPosition[] = [];
   if (lsrPositions.length) {
@@ -1293,12 +1324,16 @@ async function analyzeGenericWorkbook(fileName: string, buf: Buffer): Promise<Up
   }));
   const title = fileName.replace(/\.[^.]+$/, "");
   const sheets = wb.worksheets.map((sheet) => sheet.name);
-  const reason = "Книга прочитана как обычный Excel. Сметная методика ГРАНД-Сметы не подтверждена; суммы и тарифы проверьте по исходному файлу.";
+  const form4Note = lsrReport.lookedLikeEstimate && lsrPositions.length
+    ? `Локальная смета, 15 граф. ${lsrReport.comparison}`
+    : "";
+  const reason = form4Note
+    || "Книга прочитана как обычный Excel. Сметная методика ГРАНД-Сметы не подтверждена; суммы и тарифы проверьте по исходному файлу.";
   return {
     title,
     analyticalNote: `${reason}\nЛистов: ${sheets.length}; строк-источников: ${citations.length}; распознанных строк таблиц: ${selectedPositions.length}.`,
     citations,
-    highlights: [{ id: "h-xlsx-generic", text: "Нестандартная книга Excel", reason, severity: "warning", page: 1 }],
+    highlights: [{ id: "h-xlsx-generic", text: form4Note ? "Локальная смета, 15 граф" : "Нестандартная книга Excel", reason, severity: "warning", page: 1 }],
     status: "trebuet_proverki",
     analysis: {
       vendor: "Microsoft Excel",

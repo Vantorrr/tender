@@ -36,7 +36,7 @@ import { userHasSection } from "@/lib/acl";
 import { plainExchangeTitle } from "@/lib/exchange-label";
 import { gprStageLabel } from "@/lib/gpr-stage-label";
 import { procurementBoardLabel, visibleProcurementNumber } from "@/lib/pipeline";
-import { REVIEW_LABELS, STATUS_LABELS, SYNC_STATUS_LABELS } from "@/lib/roles";
+import { documentListStatus, REVIEW_LABELS, SYNC_STATUS_LABELS } from "@/lib/roles";
 import { EXTERNAL_SUPPLIER_SEARCH, NO_UNDO, collectSuppliersMessage, gprNeedNextStep, gprPathAfterUndo, searchSupplierDirectory, showEmptyExternalSupplierLine } from "@/lib/supplier-directory";
 import type { Citation, DocumentCategory, ReviewStatus, SupplyRequest, SupplyStatus, SupplierDirectoryEntry, OrganizationCompanyCard } from "@/lib/types";
 import type { SupplierSearchCandidate } from "@/server/supplier-discovery";
@@ -1427,7 +1427,7 @@ export default function ZakupkaDetailPage() {
                     <div>
                       <div className="font-medium">{d.title}</div>
                       <div className="text-xs text-[var(--tk-muted)]">
-                        {d.fileName} · {d.category === "estimate" ? "Смета" : d.category === "contract" ? "Договор" : d.category === "tz" ? "ТЗ" : d.category === "archive" ? "Архив" : "Файл"} · {STATUS_LABELS[d.status] ?? "Файл"}
+                        {d.fileName} · {d.category === "estimate" ? "Смета" : d.category === "contract" ? "Договор" : d.category === "tz" ? "ТЗ" : d.category === "archive" ? "Архив" : "Файл"} · {documentListStatus(d.fileName, d.status)}
                       </div>
                       {!d.storedPath ? (
                         <div className="mt-1 text-xs font-medium text-amber-800">

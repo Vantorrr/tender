@@ -34,7 +34,7 @@ import { recentPaymentId } from "@/lib/duplicate-click";
 import { supplyNeedKey } from "@/lib/supply-need";
 import { paymentAmountError, paymentTypeForSave } from "@/lib/money-payments";
 import { buildStagesFromEstimatePositions, calendarDurationDays, GPR_DATES_MISSING, periodFromDocumentText } from "@/lib/estimate-stages";
-import { estimatePositionsLookBroken, isEstimateHourRow, isUnusableEstimateLine } from "@/lib/estimate-noise";
+import { estimatePositionsLookBroken, isEstimateHourRow, isNumericUnit, isUnusableEstimateLine } from "@/lib/estimate-noise";
 import {
   GPR_CREW_FROM_FILE4,
   GPR_DURATION_FROM_OUTPUT,
@@ -3503,10 +3503,30 @@ export function updateVorVolume(
   return readAppData();
 }
 
+function estimateParseBlocker(data: AppData, procurementId: string): string | null {
+  const docs = data.documents.filter((document) => document.procurementId === procurementId);
+  const failed = docs.filter((document) => document.analysis?.parseError);
+  if (!failed.length) return null;
+  const usable = docs.some((document) => (document.estimatePositions ?? []).some((position) =>
+    Boolean(position.unit)
+    && !isNumericUnit(position.unit)
+    && typeof position.quantity === "number"
+    && Number.isFinite(position.quantity)
+    && position.quantity !== 0
+    && !isUnusableEstimateLine(position)
+  ));
+  if (usable) return null;
+  return failed
+    .map((document) => `не удалось разобрать смету «${document.fileName}»: ${document.analysis?.parseError}`)
+    .join("; ");
+}
+
 export function sendProcurementToCalculation(
   actorId: string,
   procurementId: string
 ) {
+  const blocker = estimateParseBlocker(readAppData(), procurementId);
+  if (blocker) throw new Error(blocker);
   return mutateAppData((data) => {
     const actor = actorUser(data, actorId);
     const p = data.procurements.find((x) => x.id === procurementId);

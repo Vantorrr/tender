@@ -355,6 +355,8 @@ export interface DocumentAnalysis {
   costThousand: number | null;
   positionCount: number;
   profileMatch: boolean;
+  /** Why a local estimate workbook produced no usable rows. */
+  parseError?: string;
   /** Идентификатор модели, если записку сформулировала она. Цифры при этом из файла. */
   narrator?: string;
 }

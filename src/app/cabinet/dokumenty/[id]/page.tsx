@@ -16,6 +16,7 @@ import { downloadTextFile, formatDateTime } from "@/lib/format";
 import { presentAnalyticalNote } from "@/lib/analytical-note";
 import { calcMemoState } from "@/lib/wave23";
 import { readableCitations } from "@/lib/citation-display";
+import { documentListStatus } from "@/lib/roles";
 import { useStore } from "@/lib/store";
 
 const severityClass = {
@@ -124,7 +125,7 @@ export default function DocumentDetailPage() {
         actions={
           <>
             <Button variant="outline" onClick={() => router.push("/cabinet/dokumenty")}>Назад</Button>
-            <StatusBadge status={doc.status} />
+            <StatusBadge status={doc.status} label={/\.gsfx$/i.test(doc.fileName) ? documentListStatus(doc.fileName, doc.status) : undefined} />
             <Button
               variant="outline"
               onClick={() => setPreviewOpen((open) => !open)}
