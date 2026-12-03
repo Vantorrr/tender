@@ -62,6 +62,8 @@ import {
   customerSourcePositions,
   nmckAtOrBelowCostWarning,
   officialMoneyText,
+  customerOrientationText,
+  type CustomerEstimateFooter,
 } from "@/lib/tender-logic-settings";
 import type { NorthernInputs } from "@/lib/cost-engine";
 import type { CalcCompareAiReport } from "@/server/calc-compare-ai";
@@ -602,6 +604,31 @@ export default function RaschetDetailPage() {
   const billablePositions = commercialPositions.filter(
     (position) => position.code !== "НР" && position.code !== "СП" && !position.isWorkItem,
   );
+  const customerFooter = data.documents
+    .filter((document) => document.procurementId === calc.procurementId && document.analysis?.estimateFooter)
+    .reduce<CustomerEstimateFooter | null>((sum, document) => {
+      const footer = document.analysis?.estimateFooter;
+      if (!footer) return sum;
+      const add = (left: number | null, right: number | null) =>
+        left == null && right == null ? null : (left ?? 0) + (right ?? 0);
+      if (!sum) return { ...footer };
+      return {
+        direct: add(sum.direct, footer.direct),
+        laborPay: add(sum.laborPay, footer.laborPay),
+        machines: add(sum.machines, footer.machines),
+        materials: add(sum.materials, footer.materials),
+        overhead: add(sum.overhead, footer.overhead),
+        profit: add(sum.profit, footer.profit),
+        limited: add(sum.limited, footer.limited),
+        grand: add(sum.grand, footer.grand),
+      };
+    }, null);
+  const customerTotal = customerFooter?.grand != null && customerFooter.grand > 0
+    ? customerFooter.grand
+    : originalTotals && originalTotals.total > 0
+      ? originalTotals.total
+      : null;
+  const companyCostMissing = calc.kind !== "customer_original" && !((calc.costSummary?.C0 ?? 0) > 0);
   const missingRateCount = billablePositions.filter((position) => position.rateMissing).length;
   const noPricedPositions = billablePositions.length > 0 && missingRateCount === billablePositions.length;
   const bucketStats = billablePositions.reduce(
@@ -1168,6 +1195,7 @@ export default function RaschetDetailPage() {
                   total,
                   missingRateCount,
                   calc.kind !== "customer_original" && (Boolean(calc.costSummary?.totalsIncomplete) || noPricedPositions || billablePositions.length === 0),
+                  companyCostMissing ? customerTotal : null,
                 )}
             {(calc.costSummary?.totalsIncomplete ||
               draftSlices?.partial ||
@@ -1911,6 +1939,13 @@ export default function RaschetDetailPage() {
       </section>
       ) : null}
 
+      {companyCostMissing && customerOrientationText(customerFooter, customerTotal) ? (
+        <section className="mb-4 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-950" role="status" data-testid="customer-orientation">
+          <h2 className="font-semibold">Ориентир по смете заказчика (не себестоимость)</h2>
+          <p className="mt-1">{customerOrientationText(customerFooter, customerTotal)}</p>
+        </section>
+      ) : null}
+
       {calc.costSummary ? (
         <section className="mb-6 rounded-xl border border-[var(--tk-line)] bg-white/80 p-5">
           <h2 className="font-[family-name:var(--font-display)] text-base">
@@ -1927,17 +1962,17 @@ export default function RaschetDetailPage() {
             />
           </div>
           <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-3">
-            <div>Себестоимость с накладными: {officialMoneyText(calc.costSummary.C0, missingRateCount, Boolean(calc.costSummary.totalsIncomplete))}</div>
-            <div>Полная себестоимость: {officialMoneyText(calc.costSummary.C, missingRateCount, Boolean(calc.costSummary.totalsIncomplete))}</div>
+            <div>Себестоимость с накладными: {officialMoneyText(calc.costSummary.C0, missingRateCount, Boolean(calc.costSummary.totalsIncomplete), companyCostMissing ? customerTotal : null)}</div>
+            <div>Полная себестоимость: {officialMoneyText(calc.costSummary.C, missingRateCount, Boolean(calc.costSummary.totalsIncomplete), companyCostMissing ? customerTotal : null)}</div>
             <div>Прибыль: {calc.costSummary.totalsIncomplete && !(calc.costSummary.C0 > 0) ? COMMITTEE_UNSET : formatMoney(calc.costSummary.profit)}{calc.costSummary.manualLines?.includes("profit") ? " · ручная правка" : ""}</div>
-            <div>Цена без НДС: {officialMoneyText(calc.costSummary.priceExVat, missingRateCount, Boolean(calc.costSummary.totalsIncomplete))}</div>
+            <div>Цена без НДС: {officialMoneyText(calc.costSummary.priceExVat, missingRateCount, Boolean(calc.costSummary.totalsIncomplete), companyCostMissing ? customerTotal : null)}</div>
             <div>
               НДС:{" "}
               {calc.costSummary.vatAmount == null
                 ? "нет данных"
                 : formatMoney(calc.costSummary.vatAmount)}
             </div>
-            <div>Цена с НДС: {officialMoneyText(calc.costSummary.priceIncVat, missingRateCount, Boolean(calc.costSummary.totalsIncomplete))}</div>
+            <div>Цена с НДС: {officialMoneyText(calc.costSummary.priceIncVat, missingRateCount, Boolean(calc.costSummary.totalsIncomplete), companyCostMissing ? customerTotal : null)}</div>
             <div>
               Запас до НМЦК:{" "}
               {calc.costSummary.totalsIncomplete

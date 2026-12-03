@@ -185,14 +185,46 @@ export function officialMoneyText(
   amount: number | null | undefined,
   missingRates: number,
   totalsIncomplete: boolean,
+  customerTotal?: number | null,
 ): string {
   const phrase = incompleteTotalText(amount, missingRates);
   if (phrase) return phrase;
   if (totalsIncomplete && (amount == null || !Number.isFinite(amount) || amount === 0)) {
-    return "Себестоимость не рассчитана: нет коммерческих строк со ставками";
+    if (customerTotal != null && customerTotal > 0) {
+      return `Себестоимость не рассчитана: нет собственных ставок и ресурсов; смета заказчика загружена, итог ${formatMoney(customerTotal)}`;
+    }
+    return "Себестоимость не рассчитана: нет собственных ставок и ресурсов";
   }
   if (amount == null || !Number.isFinite(amount)) return "нет подтверждённого итога";
   return formatMoney(amount);
+}
+
+export type CustomerEstimateFooter = {
+  direct: number | null;
+  laborPay: number | null;
+  machines: number | null;
+  materials: number | null;
+  overhead: number | null;
+  profit: number | null;
+  limited: number | null;
+  grand: number | null;
+};
+
+/** Customer-estimate orientation. It is not a company cost and must not be shown as C0. */
+export function customerOrientationText(footer: CustomerEstimateFooter | null, fallbackTotal: number | null): string | null {
+  const total = footer?.grand != null && footer.grand > 0 ? footer.grand : fallbackTotal;
+  if (total == null || !(total > 0)) return null;
+  const part = (label: string, value: number | null | undefined) =>
+    value != null && value !== 0 ? `${label} ${formatMoney(value)}` : null;
+  const parts = [
+    part("ОТ", footer?.laborPay),
+    part("ЭМ", footer?.machines),
+    part("материалы", footer?.materials),
+    part("НР", footer?.overhead),
+    part("СП", footer?.profit),
+    part("лимитированные", footer?.limited),
+  ].filter((item): item is string => Boolean(item));
+  return `Ориентир по смете заказчика (не себестоимость): ${formatMoney(total)}${parts.length ? `. ${parts.join(", ")}` : ""}. Это оценка по смете заказчика, не расчёт по ценам компании.`;
 }
 
 export function nmckAtOrBelowCostWarning(policy: NmckAtOrBelowCostPolicy): string {

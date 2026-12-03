@@ -22,6 +22,17 @@ export type LsrPosition = {
   baseTotal?: number;
   /** Line total in current prices, graph 12. */
   currentTotal?: number;
+  /** Worker hours from graph 15. Machinist hours are not included. */
+  laborHours?: number;
+  /** Machine time taken once from graph 15 (ЗТм). Not added to labor hours. */
+  machineHours?: number;
+};
+
+export type LsrTotalLine = {
+  key: "direct" | "materials" | "machines" | "fot" | "overhead" | "profit" | "limited" | "grand" | "other";
+  label: string;
+  base: number | null;
+  current: number | null;
 };
 
 export type LsrInspect = {
@@ -37,6 +48,9 @@ export type LsrInspect = {
   discrepancyCurrent: number | null;
   /** Sentence that always names the control total and the gap. */
   comparison: string;
+  totals: LsrTotalLine[];
+  laborHourSum: number;
+  positionsWithHours: number;
 };
 
 type Columns = {
@@ -151,6 +165,34 @@ function detectColumns(ws: ExcelJS.Worksheet): Columns | null {
 function roundTo(value: number, digits: number): number {
   const scale = 10 ** digits;
   return Math.round(value * scale) / scale;
+}
+
+function ownCell(ws: ExcelJS.Worksheet, row: number, col: number): ExcelJS.CellValue {
+  return ws.getRow(row).getCell(col).value;
+}
+
+function hourNumbers(value: ExcelJS.CellValue): number[] {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) return [value];
+  const raw = cellText(value).replace(/\u2212/g, "-");
+  if (!raw) return [];
+  const compact = raw.replace(/(\d)\s+(?=\d{3}(?:\D|$))/gu, "$1");
+  return (compact.match(/\d+(?:[.,]\d+)?/gu) ?? [])
+    .map((item) => Number(item.replace(",", ".")))
+    .filter((item) => Number.isFinite(item) && item > 0);
+}
+
+function footerKey(label: string): LsrTotalLine["key"] | null {
+  const text = fold(label);
+  if (/^всего по смете(?:\s|$)/u.test(text)) return "grand";
+  if (/итого прямые затраты/u.test(text)) return "direct";
+  if (/^материалы\b|стоимость материалов/u.test(text)) return "materials";
+  if (/эксплуатац\p{L}*\s+машин|^машины\b/u.test(text)) return "machines";
+  if (/^фот\b|фонд оплаты труда|^оплата труда\b/u.test(text)) return "fot";
+  if (/накладн/u.test(text)) return "overhead";
+  if (/сметн\p{L}*\s+прибыл/u.test(text)) return "profit";
+  if (/взис|временн\p{L}*\s+(?:здан|сооруж)|зимн|снегоборьб|автодорог|автомобильн\p{L}*\s+дорог|север/u.test(text)) return "limited";
+  if (/^итоги по смете\b/u.test(text)) return "other";
+  return null;
 }
 
 function money(value: ExcelJS.CellValue): number | null {
@@ -296,6 +338,7 @@ type Form4Sheet = {
   reason: string;
   statedTotalBase: number | null;
   statedTotalCurrent: number | null;
+  totals: LsrTotalLine[];
 };
 
 function parseForm4Worksheet(ws: ExcelJS.Worksheet): Form4Sheet | null {
@@ -309,47 +352,110 @@ function parseForm4Worksheet(ws: ExcelJS.Worksheet): Form4Sheet | null {
       reason: "в файле есть «Форма 4я» и «Локальная смета», но строка номеров граф 1–15 не найдена",
       statedTotalBase: null,
       statedTotalCurrent: null,
+      totals: [],
     };
   }
   const width = sheetWidth(ws);
   const positions: LsrPosition[] = [];
+  const totals: LsrTotalLine[] = [];
   let sectionName = "";
+  let currentWork = "";
   let statedTotalBase: number | null = null;
   let statedTotalCurrent: number | null = null;
+  let footer = false;
   const last = Math.min(ws.rowCount || 8000, 8000);
+  const pushPosition = (position: LsrPosition) => {
+    if (position.isWorkItem) currentWork = position.name;
+    else if (currentWork) position.workName = currentWork;
+    positions.push(position);
+  };
   for (let row = columns.row + 1; row <= last; row += 1) {
     const section = rowMatch(ws, row, width, /^раздел\s+\d+\b/iu);
     if (section && !isItemIndex(ownText(ws, row, columns.index))) {
       sectionName = section;
+      currentWork = "";
       continue;
     }
-    if (rowMatch(ws, row, width, /^всего по смете(?:\s|$)/iu)) {
-      statedTotalBase = money(ws.getRow(row).getCell(columns.baseTotal).value);
-      statedTotalCurrent = money(ws.getRow(row).getCell(columns.currentTotal).value);
+    const label = rowMatch(ws, row, width, /итого прямые|итоги по смете|всего по смете|накладн|сметн\p{L}*\s+прибыл|взис|зимн|снегоборьб|автодорог|автомобильн\p{L}*\s+дорог|северн|материалы|эксплуатац|фонд оплаты|^фот\b|^оплата труда/iu);
+    const key = label && !isItemIndex(ownText(ws, row, columns.index)) ? footerKey(label) : null;
+    if (key === "direct" || key === "grand" || key === "other") footer = true;
+    if (key && (footer || key === "direct" || key === "grand")) {
+      const line: LsrTotalLine = {
+        key,
+        label: label.slice(0, 180),
+        base: money(ownCell(ws, row, columns.baseTotal)),
+        current: money(ownCell(ws, row, columns.currentTotal)),
+      };
+      totals.push(line);
+      if (key === "grand") {
+        statedTotalBase = line.base;
+        statedTotalCurrent = line.current;
+      }
       continue;
     }
     const index = ownText(ws, row, columns.index);
-    if (!isItemIndex(index)) continue;
+    if (!isItemIndex(index)) {
+      if (footer || !currentWork) continue;
+      const looseName = ownText(ws, row, columns.text);
+      const volumeCell = ownText(ws, row, columns.volume);
+      const looseQty = leadingNumber(volumeCell);
+      const strippedUnit = volumeCell.replace(/^-?\d+(?:[.,]\d+)?\s*/u, "").trim();
+      const looseUnit = looksLikeUnit(strippedUnit) ? strippedUnit : "";
+      if (!looseName || isEstimateNoiseRow(looseName) || isCipher(looseName) || looseQty == null || !looseUnit) continue;
+      const priced = money(ownCell(ws, row, columns.currentTotal)) ?? money(ownCell(ws, row, columns.rate));
+      if (priced == null) continue;
+      pushPosition({
+        code: looseName.slice(0, 48),
+        name: looseName.slice(0, 240),
+        unit: looseUnit,
+        quantity: looseQty,
+        rate: looseQty !== 0 ? roundTo(priced / looseQty, 2) : 0,
+        resourceKind: "material",
+        ...(sectionName ? { sectionName } : {}),
+        currentTotal: priced,
+        quantityBasis: "Строка без шифра под текущей работой: количество и единица в одной ячейке, сумма входит в прямые затраты.",
+      });
+      continue;
+    }
     const head = ownText(ws, row, columns.text);
     if (!head || isEstimateNoiseRow(head)) continue;
-    const normQuantity = leadingNumber(ownText(ws, row, columns.volume));
+    const volumeText = ownText(ws, row, columns.volume);
+    const normQuantity = leadingNumber(volumeText);
     if (normQuantity == null || normQuantity === 0) continue;
     const nextHead = ownText(ws, row + 1, columns.text);
     const nextUnit = ownText(ws, row + 1, columns.volume);
+    const sameUnit = looksLikeUnit(volumeText.replace(/^-?\d+(?:[.,]\d+)?\s*/u, ""))
+      ? volumeText.replace(/^-?\d+(?:[.,]\d+)?\s*/u, "").trim()
+      : "";
     const cipher = isCipher(head);
     const named = isNamedResource(head);
     let name = head;
     if (cipher && !named && nextHead && !isCipher(nextHead) && !isEstimateNoiseRow(nextHead) && !isItemIndex(ownText(ws, row + 1, columns.index))) {
       name = nextHead;
     }
-    const normUnit = looksLikeUnit(nextUnit) ? nextUnit : "";
+    const normUnit = looksLikeUnit(nextUnit) ? nextUnit : sameUnit;
     if (!name || !normUnit) continue;
     const { factor, unit } = splitNormUnit(normUnit);
     const quantity = roundTo(normQuantity * factor, 6);
     if (quantity === 0) continue;
-    const currentTotal = money(ws.getRow(row).getCell(columns.currentTotal).value);
-    const baseTotal = money(ws.getRow(row).getCell(columns.baseTotal).value);
-    const baseRate = money(ws.getRow(row).getCell(columns.rate).value);
+    let currentTotal = money(ownCell(ws, row, columns.currentTotal));
+    let baseTotal = money(ownCell(ws, row, columns.baseTotal));
+    const workerNumbers = hourNumbers(ownCell(ws, row, columns.labor));
+    const nextMachine = hourNumbers(ownCell(ws, row + 1, columns.labor));
+    const laborHours = workerNumbers[0];
+    const machineHours = workerNumbers[1] ?? nextMachine[0];
+    for (let follow = row + 1; follow <= last; follow += 1) {
+      if (isItemIndex(ownText(ws, follow, columns.index))) break;
+      if (rowMatch(ws, follow, width, /^раздел\s+\d+\b/iu)) break;
+      const followLabel = ownText(ws, follow, columns.text);
+      if (/итого прямые|всего по смете|итоги по смете/iu.test(followLabel)) break;
+      if (/накладн|сметн\p{L}*\s+прибыл|всего с нр/iu.test(followLabel)) break;
+      const ownCurrent = money(ownCell(ws, follow, columns.currentTotal));
+      if (ownCurrent == null) continue;
+      if (/итого по (?:позиц|расценк)/iu.test(followLabel)) currentTotal = ownCurrent;
+      else if (followLabel && !isEstimateNoiseRow(followLabel)) currentTotal = roundTo((currentTotal ?? 0) + ownCurrent, 2);
+    }
+    const baseRate = money(ownCell(ws, row, columns.rate));
     const rate = currentTotal != null
       ? roundTo(currentTotal / quantity, 2)
       : baseRate != null
@@ -360,40 +466,27 @@ function parseForm4Worksheet(ws: ExcelJS.Worksheet): Form4Sheet | null {
     const quantityBasis = factor === 1
       ? `${normQuantity} в единицах норматива «${normUnit}», множитель 1, поэтому количество ${quantity} ${unit}. Первое число ячейки объёма — количество в этой единице, формула в скобках не второй множитель.`
       : `${normQuantity} × ${factor} (единица норматива «${normUnit}») = ${quantity} ${unit}. Множитель взят из единицы под шифром, а не из формулы в ячейке объёма.`;
-    if (kind.isWorkItem) {
-      positions.push({
-        code,
-        name: name.slice(0, 240),
-        unit,
-        quantity,
-        rate,
-        ...(rate === 0 ? { rateMissing: true } : {}),
-        isWorkItem: true,
-        ...(sectionName ? { sectionName } : {}),
-        workName: name.slice(0, 240),
-        normUnit,
-        normQuantity,
-        quantityBasis,
-        ...(baseTotal != null ? { baseTotal } : {}),
-        ...(currentTotal != null ? { currentTotal } : {}),
-      });
-    } else {
-      positions.push({
-        code,
-        name: name.slice(0, 240),
-        unit,
-        quantity,
-        rate,
-        ...(rate === 0 ? { rateMissing: true } : {}),
-        ...(kind.resourceKind ? { resourceKind: kind.resourceKind } : {}),
-        ...(sectionName ? { sectionName } : {}),
-        normUnit,
-        normQuantity,
-        quantityBasis,
-        ...(baseTotal != null ? { baseTotal } : {}),
-        ...(currentTotal != null ? { currentTotal } : {}),
-      });
-    }
+    const hours = {
+      ...(laborHours != null ? { laborHours } : {}),
+      ...(machineHours != null ? { machineHours } : {}),
+    };
+    pushPosition({
+      code,
+      name: name.slice(0, 240),
+      unit,
+      quantity,
+      rate,
+      ...(rate === 0 ? { rateMissing: true } : {}),
+      ...(kind.isWorkItem ? { isWorkItem: true, workName: name.slice(0, 240) } : {}),
+      ...(kind.resourceKind ? { resourceKind: kind.resourceKind } : {}),
+      ...(sectionName ? { sectionName } : {}),
+      normUnit,
+      normQuantity,
+      quantityBasis,
+      ...(baseTotal != null ? { baseTotal } : {}),
+      ...(currentTotal != null ? { currentTotal } : {}),
+      ...hours,
+    });
     if (positions.length >= 2000) break;
   }
   return {
@@ -404,6 +497,7 @@ function parseForm4Worksheet(ws: ExcelJS.Worksheet): Form4Sheet | null {
       : "шапка 15 граф найдена, но нет позиций с количеством и единицей",
     statedTotalBase,
     statedTotalCurrent,
+    totals,
   };
 }
 
@@ -479,18 +573,44 @@ function emptyInspect(reason = ""): LsrInspect {
     discrepancyBase: null,
     discrepancyCurrent: null,
     comparison: "",
+    totals: [],
+    laborHourSum: 0,
+    positionsWithHours: 0,
   };
+}
+
+function sumTotal(totals: LsrTotalLine[], key: LsrTotalLine["key"]): number | null {
+  const rows = totals.filter((line) => line.key === key && line.current != null);
+  if (!rows.length) return null;
+  return roundTo(rows.reduce((sum, line) => sum + (line.current ?? 0), 0), 2);
 }
 
 function comparisonText(report: Omit<LsrInspect, "comparison">): string {
   if (!report.positions.length && report.reason) return report.reason;
-  if (report.statedTotalCurrent == null) {
-    return report.positions.length
-      ? "Строка «ВСЕГО по смете» не найдена, сверить итог с суммой позиций нельзя."
-      : "";
+  const direct = sumTotal(report.totals, "direct");
+  const overhead = sumTotal(report.totals, "overhead");
+  const profit = sumTotal(report.totals, "profit");
+  const limited = sumTotal(report.totals, "limited");
+  const block = roundTo((overhead ?? 0) + (profit ?? 0) + (limited ?? 0), 2);
+  const withBlock = roundTo(report.positionsCurrentSum + block, 2);
+  const lines = [`Сумма позиций в текущих ценах ${report.positionsCurrentSum} ₽.`];
+  if (direct != null) {
+    lines.push(`Прямые затраты по смете ${direct} ₽, расхождение позиций и прямых ${roundTo(report.positionsCurrentSum - direct, 2)} ₽.`);
   }
-  const gap = report.discrepancyCurrent ?? 0;
-  return `Сумма позиций в текущих ценах ${report.positionsCurrentSum} ₽, «ВСЕГО по смете» ${report.statedTotalCurrent} ₽, расхождение ${gap} ₽.`;
+  if (overhead != null || profit != null || limited != null) {
+    lines.push(`Накладные ${overhead ?? "нет"} ₽, прибыль ${profit ?? "нет"} ₽, лимитированные (ВЗиС, зима, снегоборьба, автодороги, север) ${limited ?? "нет"} ₽. Накладные и прибыль в смете заказчика считаются от ФОТ, не от прямых.`);
+    lines.push(`Сумма позиций + накладные + прибыль + лимитированные = ${withBlock} ₽.`);
+  }
+  if (report.statedTotalCurrent == null) lines.push("Строка «ВСЕГО по смете» не найдена.");
+  else lines.push(`«ВСЕГО по смете» ${report.statedTotalCurrent} ₽, расхождение сверки ${roundTo(withBlock - report.statedTotalCurrent, 2)} ₽.`);
+  return lines.join(" ");
+}
+
+function hourStats(positions: LsrPosition[]): { laborHourSum: number; positionsWithHours: number } {
+  return {
+    laborHourSum: roundTo(positions.reduce((sum, position) => sum + (position.laborHours ?? 0), 0), 2),
+    positionsWithHours: positions.filter((position) => (position.laborHours ?? 0) > 0 || (position.machineHours ?? 0) > 0).length,
+  };
 }
 
 export function inspectLsrWorksheet(ws: ExcelJS.Worksheet): LsrInspect {
@@ -510,6 +630,8 @@ export function inspectLsrWorksheet(ws: ExcelJS.Worksheet): LsrInspect {
       positionsCurrentSum,
       discrepancyBase,
       discrepancyCurrent,
+      totals: form4.totals,
+      ...hourStats(form4.positions),
     };
     return { ...report, comparison: comparisonText(report) };
   }
@@ -524,6 +646,8 @@ export function inspectLsrWorksheet(ws: ExcelJS.Worksheet): LsrInspect {
     positionsCurrentSum: 0,
     discrepancyBase: null,
     discrepancyCurrent: null,
+    totals: [],
+    ...hourStats(classic),
   };
   return { ...report, comparison: "" };
 }
@@ -556,6 +680,8 @@ export async function inspectLsrWorkbook(buf: Buffer): Promise<LsrInspect> {
     positionsCurrentSum,
     discrepancyBase: statedTotalBase == null ? null : roundTo(positionsBaseSum - statedTotalBase, 2),
     discrepancyCurrent: statedTotalCurrent == null ? null : roundTo(positionsCurrentSum - statedTotalCurrent, 2),
+    totals: sheets.flatMap((sheet) => sheet.totals),
+    ...hourStats(positions),
   };
   return { ...report, comparison: comparisonText(report) };
 }
@@ -568,12 +694,19 @@ export async function reportLsrDirectory(directory: string): Promise<string> {
   const fs = await import("node:fs");
   const path = await import("node:path");
   const names = fs.readdirSync(directory).filter((name) => /\.xlsx$/i.test(name)).sort((a, b) => a.localeCompare(b, "ru"));
-  const lines = ["файл\tпозиций\tсумма позиций\tВСЕГО по смете\tрасхождение"];
+  const lines = ["файл\tпозиций\tпозиций с чел.-ч\tсумма чел.-ч\tсумма позиций\tВСЕГО по смете\tсверка"];
   for (const name of names) {
     const report = await inspectLsrWorkbook(fs.readFileSync(path.join(directory, name)));
     const total = report.statedTotalCurrent == null ? "нет" : String(report.statedTotalCurrent);
-    const gap = report.discrepancyCurrent == null ? "нет" : String(report.discrepancyCurrent);
-    lines.push([name, report.positions.length, report.positionsCurrentSum, total, gap].join("\t"));
+    lines.push([
+      name,
+      report.positions.length,
+      report.positionsWithHours,
+      report.laborHourSum,
+      report.positionsCurrentSum,
+      total,
+      report.comparison.replace(/\s+/g, " "),
+    ].join("\t"));
   }
   return lines.join("\n");
 }

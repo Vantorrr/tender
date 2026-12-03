@@ -225,7 +225,8 @@ export function buildStagesFromEstimatePositions(
     });
 
     const resourcesMerged = mergeStageResources(resources);
-    const normHours = hoursOnPositions(rows) ?? lookupNormHours(sectionName, workName, normHourHints);
+    const customerHours = customerHourSplit(rows);
+    const normHours = customerHours ? null : hoursOnPositions(rows) ?? lookupNormHours(sectionName, workName, normHourHints);
     const statedCrew = headcountOnRows(rows);
     const plan = planCommercialStage({
       workName,
@@ -234,6 +235,7 @@ export function buildStagesFromEstimatePositions(
       shiftsPerDay,
       hoursPerShift,
       normHours,
+      ...(customerHours ? { customerHours } : {}),
       crewSize: statedCrew,
       lookups,
       gesnHoursHint: gesnHoursHint(resourcesMerged),
@@ -268,6 +270,8 @@ export function buildStagesFromEstimatePositions(
       ...(plan.note || plan.durationBasis === "unconfirmed"
         ? { durationNote: plan.note ?? DURATION_NO_NORM_NOTE }
         : {}),
+      ...(customerHours && customerHours.labor > 0 ? { laborHours: customerHours.labor } : {}),
+      estimatePositionIds: rows.map((position) => position.id),
       resources: resourcesMerged,
     };
   });
@@ -344,6 +348,37 @@ function enforceTechnology(stages: GprStage[], types: WorkType[], weekendDays: n
     });
   }
   return next;
+}
+
+function customerHourSplit(rows: CalcPosition[]): { labor: number; machine: number } | null {
+  let present = false;
+  let labor = 0;
+  let machine = 0;
+  for (const row of rows) {
+    if (typeof row.laborHours === "number") {
+      present = true;
+      labor += row.laborHours;
+    }
+    if (typeof row.machineHours === "number") {
+      present = true;
+      machine += row.machineHours;
+    }
+  }
+  return present ? { labor, machine } : null;
+}
+
+export function estimateStageBalance(positions: Array<{ id: string; isWorkItem?: boolean }>, stages: Array<{ estimatePositionIds?: string[] }>): string {
+  const workIds = positions.filter((position) => position.isWorkItem).map((position) => position.id);
+  const linked = stages.flatMap((stage) => stage.estimatePositionIds ?? []);
+  const seen = new Set<string>();
+  let duplicated = 0;
+  for (const id of linked) {
+    if (seen.has(id)) duplicated += 1;
+    seen.add(id);
+  }
+  const missing = workIds.filter((id) => !seen.has(id)).length;
+  if (!missing && !duplicated) return `Баланс позиций: ${workIds.length} работ сметы вошли в этапы по одному разу.`;
+  return `Баланс позиций: не вошло работ ${missing}, повторов ${duplicated}.`;
 }
 
 function headcountOnRows(rows: CalcPosition[]): number | null {

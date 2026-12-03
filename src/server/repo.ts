@@ -33,7 +33,7 @@ import { canonicalUploadPath, deleteUpload, readUpload, resolveUploadPath } from
 import { recentPaymentId } from "@/lib/duplicate-click";
 import { supplyNeedKey } from "@/lib/supply-need";
 import { paymentAmountError, paymentTypeForSave } from "@/lib/money-payments";
-import { buildStagesFromEstimatePositions, calendarDurationDays, GPR_DATES_MISSING, periodFromDocumentText } from "@/lib/estimate-stages";
+import { buildStagesFromEstimatePositions, calendarDurationDays, estimateStageBalance, GPR_DATES_MISSING, periodFromDocumentText } from "@/lib/estimate-stages";
 import { estimatePositionsLookBroken, isEstimateHourRow, isNumericUnit, isUnusableEstimateLine } from "@/lib/estimate-noise";
 import {
   GPR_CREW_FROM_FILE4,
@@ -1314,6 +1314,8 @@ export function reanalyzeDocument(
           ...(position.resourceKind ? { resourceKind: position.resourceKind } : {}),
           ...(position.sectionName ? { sectionName: position.sectionName } : {}),
           ...(position.workName ? { workName: position.workName } : {}),
+          ...(typeof position.laborHours === "number" ? { laborHours: position.laborHours } : {}),
+          ...(typeof position.machineHours === "number" ? { machineHours: position.machineHours } : {}),
         };
       });
       return {
@@ -1375,7 +1377,9 @@ export function createDocument(
       title: input.title,
       fileName: input.fileName,
       fileType: input.fileType,
-      category: input.category ?? "general",
+      category: input.category === "general" && input.prepared?.suggestedCategory === "estimate"
+        ? "estimate"
+        : (input.category ?? "general"),
       status: hasExtractErrors
         ? "oshibka"
         : (input.prepared?.status ?? "v_rabote"),
@@ -1423,6 +1427,8 @@ export function createDocument(
         ...(position.resourceKind ? { resourceKind: position.resourceKind } : {}),
         ...(position.sectionName ? { sectionName: position.sectionName } : {}),
         ...(position.workName ? { workName: position.workName } : {}),
+        ...(typeof position.laborHours === "number" ? { laborHours: position.laborHours } : {}),
+        ...(typeof position.machineHours === "number" ? { machineHours: position.machineHours } : {}),
       })),
       uploadedBy: actorId,
       uploadedAt: new Date().toISOString(),
@@ -2992,6 +2998,10 @@ function commercialScheduleNotes(stages: GprStage[]): string[] {
   if (hasGesnHintOnly) notes.push(GPR_GESN_HINT_ONLY);
   if (hasCrew) notes.push(GPR_CREW_FROM_FILE4);
   notes.push("Ставки ресурсов берутся только из справочника компании; неподтверждённые ставки остаются пустыми.");
+  notes.push("Черновик, нужен ПТО.");
+  if (stages.some((stage) => (stage.benchmarkSource ?? "").includes("графа 15"))) {
+    notes.push("Зима и северная надбавка длительность не меняют. Производительность не пересчитана.");
+  }
   return notes;
 }
 
@@ -3162,7 +3172,10 @@ export function createProcurementSchedule(
       if (!existing.deadline && period) existing.deadline = period;
       if (opts?.replaceUntagged && calendar) existing.calendar = calendar;
       else if (!existing.calendar && calendar) existing.calendar = calendar;
-      existing.assumptions = withMissingDatesNote(commercialScheduleNotes(derived), Boolean(period));
+      existing.assumptions = withMissingDatesNote(
+        [...commercialScheduleNotes(derived), estimateStageBalance(draft?.positions ?? [], derived)],
+        Boolean(period),
+      );
       existing.scheduleLogic = "sections-fs-crew";
       outcome = "estimate";
       audit(data, actorId, "update", "gpr", existing.id, "Заготовка графика заменена длительностью по выработке");
@@ -3210,7 +3223,7 @@ export function createProcurementSchedule(
       ...(calendar ? { calendar } : {}),
       ...(period ? { deadline: period } : {}),
       assumptions: withMissingDatesNote(derived.length
-        ? commercialScheduleNotes(derived)
+        ? [...commercialScheduleNotes(derived), estimateStageBalance(draft?.positions ?? [], derived)]
         : [
             "Начальные даты — заготовка на один день. Срок ТЗ по строкам сметы не делится.",
             "Длительность появится, когда в смете есть объём и норма выработки (ОРЧ, труба, бурение, справочники смен).",
@@ -3689,6 +3702,8 @@ export function sendProcurementToCalculation(
           ...(position.resourceKind ? { resourceKind: position.resourceKind } : {}),
           ...(position.sectionName ? { sourceSectionName: position.sectionName } : {}),
           ...(position.workName ? { sourceWorkName: position.workName } : {}),
+          ...(typeof position.laborHours === "number" ? { laborHours: position.laborHours } : {}),
+          ...(typeof position.machineHours === "number" ? { machineHours: position.machineHours } : {}),
           sourceDocumentId: document.id,
           sourcePositionId: position.id,
           ...(unitCompatible ? {

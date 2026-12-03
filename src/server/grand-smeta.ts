@@ -32,6 +32,8 @@ export type GrandPosition = {
   sectionName?: string;
   /** Parent work item whose direct resources follow this line in Grand Smeta. */
   workName?: string;
+  laborHours?: number;
+  machineHours?: number;
 };
 
 /** Conservative parser for text-layer FastReport estimates exported as PDF. */
@@ -165,6 +167,8 @@ export type UploadAnalysis = {
   noteByModel?: boolean;
   /** «ИИ-анализ не выполнен: …» when the model was asked and did not produce a note. */
   aiFailure?: string;
+  /** Form-4 workbook should be filed as an estimate even if the upload form said «файл». */
+  suggestedCategory?: "estimate";
 };
 
 function cellText(value: ExcelJS.CellValue): string {
@@ -1243,6 +1247,7 @@ async function analyzeGenericWorkbook(fileName: string, buf: Buffer): Promise<Up
         parseError: reason,
       },
       positions: [],
+      suggestedCategory: "estimate",
     };
   }
   const lsrPositions = lsrReport.positions;
@@ -1346,7 +1351,27 @@ async function analyzeGenericWorkbook(fileName: string, buf: Buffer): Promise<Up
       costThousand: null,
       positionCount: selectedPositions.length,
       profileMatch: false,
+      ...(form4Note ? {
+        vendor: "Локальная смета",
+        estimateFooter: {
+          direct: footerAmount(lsrReport.totals, "direct"),
+          laborPay: footerAmount(lsrReport.totals, "fot"),
+          machines: footerAmount(lsrReport.totals, "machines"),
+          materials: footerAmount(lsrReport.totals, "materials"),
+          overhead: footerAmount(lsrReport.totals, "overhead"),
+          profit: footerAmount(lsrReport.totals, "profit"),
+          limited: footerAmount(lsrReport.totals, "limited"),
+          grand: lsrReport.statedTotalCurrent,
+        },
+      } : {}),
     },
     positions: selectedPositions,
+    ...(form4Note ? { suggestedCategory: "estimate" as const } : {}),
   };
+}
+
+function footerAmount(totals: Array<{ key: string; current: number | null }>, key: string): number | null {
+  const rows = totals.filter((line) => line.key === key && line.current != null);
+  if (!rows.length) return null;
+  return Math.round(rows.reduce((sum, line) => sum + (line.current ?? 0), 0) * 100) / 100;
 }

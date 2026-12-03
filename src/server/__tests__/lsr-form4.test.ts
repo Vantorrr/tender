@@ -5,6 +5,7 @@ import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { closeDb, ensureReady, readAppData } from "@/server/db";
 import { analyzeUpload } from "@/server/grand-smeta";
+import { buildStagesFromEstimatePositions } from "@/lib/estimate-stages";
 import { inspectLsrWorkbook, reportLsrDirectory } from "@/server/lsr-sheet";
 import { createDocument, createManualProcurement, makeOfficialCalculationAndSchedule } from "@/server/repo";
 import { saveUpload } from "@/server/uploads";
@@ -51,6 +52,7 @@ async function form4Buffer(): Promise<Buffer> {
   put(ws, 31, [
     [2, "Разработка грунта вручную в траншеях"],
     [3, "100 м3 грунта"],
+    [15, 20],
   ]);
   put(ws, 32, [[2, "ФирЕР-2004 пр.3 п.4. Производство строительных работ"]]);
   put(ws, 33, [[2, "Накладные расходы 111% ФОТ (от 146 358)"], [3, "68 %"], [7, 7077], [12, 162457]]);
@@ -102,8 +104,23 @@ async function form4Buffer(): Promise<Buffer> {
     [12, 500],
   ]);
   put(ws, 53, [[2, "Устройство основания"], [3, "1 м3 основания"]]);
-  const current = 146358 + 20000 - 2500 + 1000 + 18877 + 800 + 500;
-  put(ws, 60, [[2, "ВСЕГО по смете"], [7, 19399539], [12, current + 50000], [15, "12349,7 1920,21"]]);
+  put(ws, 55, [
+    [1, 8],
+    [2, "ФирЕР22-01-001"],
+    [3, "1"],
+    [12, 900],
+  ]);
+  put(ws, 56, [[2, "Монтаж трубопровода"], [3, "компл"]]);
+  const current = 146358 + 20000 - 2500 + 1000 + 18877 + 800 + 500 + 900;
+  put(ws, 58, [[2, "Итого прямые затраты по смете в текущих ценах"], [12, current]]);
+  put(ws, 59, [[2, "Накладные расходы"], [12, 10000]]);
+  put(ws, 60, [[2, "Сметная прибыль"], [12, 5000]]);
+  put(ws, 61, [[2, "ВЗиС"], [12, 20000]]);
+  put(ws, 62, [[2, "Зимнее удорожание"], [12, 8000]]);
+  put(ws, 63, [[2, "Снегоборьба"], [12, 2000]]);
+  put(ws, 64, [[2, "Автомобильные дороги"], [12, 3000]]);
+  put(ws, 65, [[2, "Северная надбавка"], [12, 2000]]);
+  put(ws, 66, [[2, "ВСЕГО по смете"], [7, 19399539], [12, current + 10000 + 5000 + 35000]]);
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
@@ -136,6 +153,8 @@ describe("form 4 local estimate", () => {
       sectionName: "Раздел 1. Вынос электрических сетей",
       isWorkItem: true,
       currentTotal: 146358,
+      laborHours: 318.91,
+      machineHours: 20,
     });
     expect(earth?.quantityBasis).toMatch(/0\.654038 × 100/);
     expect(earth?.quantityBasis).toMatch(/100 м3 грунта/);
@@ -174,10 +193,41 @@ describe("form 4 local estimate", () => {
       isWorkItem: true,
     });
     expect(report.positions.some((row) => /накладн|прибыл|всего с нр|фирЕР-2004/iu.test(`${row.code} ${row.name}`))).toBe(false);
-    expect(report.statedTotalCurrent).toBe(report.positionsCurrentSum + 50000);
-    expect(report.discrepancyCurrent).toBe(-50000);
-    expect(report.comparison).toMatch(/расхождение -50000/);
-    expect(report.positions).toHaveLength(7);
+    expect(report.positionsCurrentSum).toBe(185935);
+    expect(report.statedTotalCurrent).toBe(185935 + 10000 + 5000 + 35000);
+    expect(report.comparison).toMatch(/Накладные 10000/);
+    expect(report.comparison).toMatch(/расхождение сверки 0/);
+    expect(report.comparison).toMatch(/расхождение позиций и прямых 0/);
+    expect(report.laborHourSum).toBeCloseTo(318.91, 2);
+    expect(report.positions.find((row) => row.name === "Монтаж трубопровода")).toMatchObject({ unit: "компл", isWorkItem: true });
+    const stages = buildStagesFromEstimatePositions(report.positions.map((position, index) => ({
+      id: `p-${index + 1}`,
+      code: position.code,
+      name: position.name,
+      unit: position.unit,
+      quantity: position.quantity,
+      rate: position.rate,
+      isWorkItem: position.isWorkItem,
+      resourceKind: position.resourceKind,
+      sourceSectionName: position.sectionName,
+      sourceWorkName: position.workName,
+      laborHours: position.laborHours,
+      machineHours: position.machineHours,
+    })), "2026-12-03T00:00:00.000Z", null, {
+      weekendDays: [],
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      lookups: [],
+    });
+    const earthStage = stages.find((stage) => stage.name.includes("Разработка грунта вручную"));
+    expect(earthStage?.benchmarkSource).toMatch(/Нормативные часы сметы заказчика, графа 15/);
+    expect(earthStage?.durationDays).toBe(Math.ceil(318.91 / (2 * 11 * 2)));
+    expect(earthStage?.durationNote).toMatch(/ЗТм к чел.-ч не прибавлены/);
+    const pipe = stages.find((stage) => stage.name === "Монтаж трубопровода");
+    expect(pipe?.durationNote).toMatch(/Единицы не совпадают/);
+    expect(pipe?.durationDays ?? 0).toBe(0);
+    expect(stages.some((stage) => stage.name === "Щебень" || stage.name.startsWith("Интернет-ресурс"))).toBe(false);
+    expect(report.positions).toHaveLength(8);
   });
 
   it("does not build a draft or a schedule from an unreadable local estimate", async () => {
@@ -195,10 +245,11 @@ describe("form 4 local estimate", () => {
       title: "ЛСР-пусто",
       fileName: "ЛСР-пусто.xlsx",
       fileType: "xlsx",
-      category: "estimate",
+      category: "general",
       storedPath: stored.storedPath,
       prepared: analysis,
     });
+    expect(readAppData().documents.find((item) => item.fileName === "ЛСР-пусто.xlsx")?.category).toBe("estimate");
     expect(() => makeOfficialCalculationAndSchedule("u-ruk", created.id)).toThrow(/не удалось разобрать смету «ЛСР-пусто\.xlsx»/);
     expect(readAppData().calculations.some((item) => item.procurementId === created.id)).toBe(false);
     expect(readAppData().schedules.some((item) => item.procurementId === created.id)).toBe(false);
@@ -208,8 +259,8 @@ describe("form 4 local estimate", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lsr-form4-"));
     fs.writeFileSync(path.join(dir, "б-смета.xlsx"), await form4Buffer());
     const text = await reportLsrDirectory(dir);
-    expect(text.split("\n")[0]).toBe("файл\tпозиций\tсумма позиций\tВСЕГО по смете\tрасхождение");
-    expect(text).toMatch(/б-смета\.xlsx\t7\t/);
-    expect(text).toMatch(/\t-50000$/m);
+    expect(text.split("\n")[0]).toBe("файл\tпозиций\tпозиций с чел.-ч\tсумма чел.-ч\tсумма позиций\tВСЕГО по смете\tсверка");
+    expect(text).toMatch(/б-смета\.xlsx\t8\t/);
+    expect(text).toMatch(/расхождение сверки 0/);
   });
 });
