@@ -111,6 +111,7 @@ const TOC_LINE = /^\d+(?:\.\d+)*\.[A-ZА-ЯЁ][A-ZА-ЯЁ]{2,}\d{1,4}$/u;
 export function isTableOfContentsLine(text: string): boolean {
   const compact = text.replace(/\s+/gu, "");
   if (TOC_LINE.test(compact)) return true;
+  if (!/[а-яёa-z]/u.test(compact) && (compact.match(/\d+\.[A-ZА-ЯЁ]{3,}\d{1,4}/gu) ?? []).length >= 2) return true;
   const flat = text.replace(/[ \t]+/gu, " ").trim();
   return flat.length > 0 && flat.length < 80 && !/[.!?]/u.test(flat) && /\t\s*\d{1,4}\s*$/u.test(text);
 }

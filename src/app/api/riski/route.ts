@@ -1,4 +1,5 @@
 import { getBootstrap, saveContractReview, updateRisk } from "@/server/repo";
+import { runReanalyzePipeline } from "@/server/jobs";
 import { readAppData } from "@/server/db";
 import { parseContractParagraphs, parseContractRisksDetailed } from "@/server/contract-risk";
 import { paragraphsFromDocument, selectContractDocuments } from "@/server/contract-source";
@@ -36,6 +37,10 @@ export async function PATCH(req: Request) {
             : null;
         if (!parsed) {
           return json({ error: "Среди документов закупки нет проекта договора. Загрузите файл как запасной вариант." }, 400);
+        }
+        for (const document of chosen) {
+          if (!document.storedPath) continue;
+          await runReanalyzePipeline(user.id, document.id, { useLlm: false });
         }
         const review = {
           label: parsed.remarks.length

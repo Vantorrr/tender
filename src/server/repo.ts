@@ -1321,7 +1321,11 @@ export function reanalyzeDocument(
             ? prepared.aiFailure
           : prepared.noteByModel
             ? `Записка модели ${prepared.analysis.narrator} по цифрам сметы`
-            : "Повторный разбор по параметрам ГРАНД-Смета 2022.3",
+            : prepared.analyticalNote.startsWith("Договор:")
+              ? "Повторный разбор договора"
+              : prepared.analysis.basis === "DOCX paragraphs"
+                ? "Повторный разбор DOCX"
+                : "Повторный разбор по параметрам ГРАНД-Смета 2022.3",
       };
       if (!prepared) {
         return { ...d, versions: [...d.versions, version] };

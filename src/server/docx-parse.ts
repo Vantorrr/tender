@@ -333,7 +333,7 @@ const CONDITION_TOPICS: Array<{ pattern: RegExp }> = [
 ];
 
 function abbreviationPeriod(prefix: string): boolean {
-  return /(?:^|[\s(])(?:(?:[кт])\.[дпе]|раб|мес|руб|тыс|шт|чел|кв|см|мм|стр|коп|ул|п|г|д|ст)\.$/iu.test(prefix.slice(-16));
+  return /(?:^|[\s(])(?:(?:[кт])\.[дпеи]|млн|мес|раб|руб|тыс|шт|чел|кв|сут|дн|см|мм|стр|коп|ул|п|г|д|ст|м)\.$/iu.test(prefix.slice(-16));
 }
 
 function firstConditionSentence(text: string): string {
@@ -388,6 +388,7 @@ export function analysisFromDocx(
   fileName: string,
   parsed: DocxParse,
   numbered?: NumberedDocxParagraph[] | null,
+  hints?: { category?: string; title?: string },
 ): DocxUploadAnalysis {
   const { paragraphs, plainText, sourceVersion } = parsed;
   const zonePara = findParagraph(paragraphs, /зон[аеы]\s*\d+/i);
@@ -443,7 +444,9 @@ export function analysisFromDocx(
     if (isTableOfContentsLine(text)) continue;
     clauseParagraphs.set(paragraph.index, text);
   }
-  const conditions = contractFileName(fileName) && numbered?.length ? contractConditionLines(numbered) : [];
+  const conditions = (hints?.category === "contract" || contractFileName(fileName) || contractFileName(hints?.title ?? "")) && numbered?.length
+    ? contractConditionLines(numbered)
+    : [];
   if (conditions.length) {
     conditions.forEach((item, index) => {
       const plain = paragraphs.find((paragraph) => item.sentence.length >= 12 && paragraph.text.includes(item.sentence.slice(0, 24)));

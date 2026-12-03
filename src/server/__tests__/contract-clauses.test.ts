@@ -2,9 +2,15 @@ import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 import { analysisFromDocx, contractConditionLines, parseDocxBuffer, parseDocxNumberedParagraphs } from "@/server/docx-parse";
 import { formatRiskClauseLabel, isGeneralClauseWithoutSanction } from "@/lib/contract-remarks";
+import { ensureReady, readAppData } from "@/server/db";
+import { createDocument, createManualProcurement } from "@/server/repo";
+import { runReanalyzePipeline } from "@/server/jobs";
+import { saveUpload } from "@/server/uploads";
+import "./setup";
 import {
   assembleContractClauses,
   isProgramContractText,
+  isTableOfContentsLine,
   parseContractParagraphs,
   contractParagraphs,
 } from "@/server/contract-risk";
@@ -380,8 +386,72 @@ describe("contract clauses from the source document", () => {
     expect(contractConditionLines([
       { index: 3, text: "Срок выполнения работ — один год. Затем начинается гарантийный период на объекте.", clause: "3.2", ilvl: 1, section: "СРОКИ", toc: false, comment: false },
     ])[0]?.sentence).toBe("Срок выполнения работ — один год.");
+    expect(contractConditionLines([
+      { index: 4, text: "Цена договора составляет 12 млн. рублей без НДС.", clause: "4.1", ilvl: 1, section: "ЦЕНА", toc: false, comment: false },
+    ])[0]?.sentence).toBe("Цена договора составляет 12 млн. рублей без НДС.");
+    expect(contractConditionLines([
+      { index: 5, text: "Срок выполнения работ составляет 30 сут. с даты начала.", clause: "3.4", ilvl: 1, section: "СРОКИ", toc: false, comment: false },
+    ])[0]?.sentence).toContain("даты начала");
     const label = formatRiskClauseLabel(["4.1", "4.2", "10.1", "11.3.1", "14.8", "24.16"].map((number) => `${number} · РАЗДЕЛ`).join("; "));
     expect(label).toBe("4.1, 4.2, 10.1, 11.3.1 и ещё 2");
     expect(label.split(" и ещё ")[0].match(/\d+(?:\.\d+)*/g)?.length).toBe(4);
+  });
+
+  it("replaces a saved contents note when the contract is read again", async () => {
+    ensureReady();
+    const paragraph = (text: string, ilvl?: number) => {
+      const escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      const num = ilvl == null ? "" : `<w:pPr><w:numPr><w:ilvl w:val="${ilvl}"/><w:numId w:val="1"/></w:numPr></w:pPr>`;
+      return `<w:p>${num}<w:r><w:t xml:space="preserve">${escaped}</w:t></w:r></w:p>`;
+    };
+    const toc = `<w:p><w:pPr><w:pStyle w:val="TOC1"/></w:pPr><w:r><w:t>2.СРОКИ2 3.ЦЕНА2 4.ПОРЯДОК РАСЧЕТОВ5</w:t></w:r></w:p>`;
+    const body = [
+      toc,
+      paragraph("СРОКИ ВЫПОЛНЕНИЯ", 0),
+      paragraph("Срок выполнения работ составляет 12 месяцев с даты начала.", 1),
+      paragraph("ЦЕНА", 0),
+      paragraph("Цена договора составляет 12 млн. рублей без НДС.", 1),
+    ].join("");
+    const numbering = `<?xml version="1.0" encoding="UTF-8"?>
+      <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:abstractNum w:abstractNumId="0">
+          <w:lvl w:ilvl="0"><w:start w:val="1"/><w:lvlText w:val="%1."/></w:lvl>
+          <w:lvl w:ilvl="1"><w:start w:val="1"/><w:lvlText w:val="%1.%2."/></w:lvl>
+        </w:abstractNum>
+        <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+      </w:numbering>`;
+    const zip = new JSZip();
+    zip.file("word/document.xml", `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`);
+    zip.file("word/numbering.xml", numbering);
+    const bytes = Buffer.from(await zip.generateAsync({ type: "nodebuffer" }));
+    const stored = await saveUpload("refresh-note", "scan.docx", bytes);
+    const { id: procurementId } = createManualProcurement("u-tender", { title: "Пульпопровод", region: "ЯНАО" });
+    const orgId = readAppData().users.find((user) => user.id === "u-tender")!.orgId;
+    const { documentId } = createDocument("u-tender", {
+      orgId,
+      procurementId,
+      title: "Проект договора ТОФ-ЭПВГ",
+      fileName: "scan.docx",
+      fileType: "docx",
+      category: "contract",
+      storedPath: stored.storedPath,
+    });
+    const { mutateAppData } = await import("@/server/db");
+    mutateAppData((data) => {
+      const document = data.documents.find((item) => item.id === documentId)!;
+      document.analyticalNote = "Разбор DOCX: 1101 абз.\nСроки и условия: 2. СРОКИ2 3. ЦЕНА2. 4. ПОРЯДОК РАСЧЕТОВ5";
+      document.status = "trebuet_proverki";
+      return data;
+    });
+    await runReanalyzePipeline("u-tender", documentId, { useLlm: false });
+    const document = readAppData().documents.find((item) => item.id === documentId)!;
+    expect(document.analyticalNote.startsWith("Договор:")).toBe(true);
+    expect(document.analyticalNote).toMatch(/найдено \d+ существенных условий/);
+    expect(document.analyticalNote).toContain("12 млн. рублей без НДС");
+    expect(document.analyticalNote).not.toMatch(/СРОКИ2|ПОРЯДОК РАСЧЕТОВ5/);
+    expect(document.status).toBe("gotovo");
+    expect(document.versions.at(-1)?.note).toBe("Повторный разбор договора");
+    expect(isTableOfContentsLine("2.СРОКИ2 3.ЦЕНА2 4.ПОРЯДОК РАСЧЕТОВ5")).toBe(true);
+    expect(isTableOfContentsLine("Согласно разделам 2.СРОКИ2 и 3.ЦЕНА2 срок выполнения работ составляет 12 месяцев.")).toBe(false);
   });
 });
