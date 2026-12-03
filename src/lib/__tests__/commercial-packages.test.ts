@@ -717,6 +717,91 @@ describe("commercial package duration", () => {
     expect(idle[2]?.dependsOn).toBe(1);
     expect(idle[1]?.dependsOn).toBe(0);
   });
+
+  it("assigns only the named link crews and leaves the other trades without one", () => {
+    const hours = { labor: 66, machine: 0 };
+    const stage = (workName: string) => planCommercialStage({
+      workName,
+      unit: "шт",
+      volume: 1,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: hours,
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    const cases: Array<[string, number, RegExp]> = [
+      ["Разборка опор из шпальных клеток (1 шпала - 0,125 м3)", 2, /Е25-1/],
+      ["Уплотнение грунта пневматическими трамбовками, группа грунтов: 3, 4", 1, /пневмотрамбовок состава в норме нет/],
+      ["Очистка участка от мусора", 1, /Е20-1-255/],
+      ["Обеспыливание поверхности", 3, /Е8-1-15/],
+      ["Огрунтовка металлических поверхностей за один раз: грунтовкой ЭП-057", 3, /Е8-1-15/],
+      ["Конструкция сварная", 4, /Е5-1-6/],
+      ["Полка-кронштейн из угловой стали", 3, /Е5-1-18/],
+      ["Установка выносных кронштейнов на: опорах", 3, /Е5-1-18/],
+      ["Устройство водосбросных сооружений с проезжей части: из продольных лотков", 3, /Е4-1-20/],
+      ["Устройство стен подвалов и подпорных стен железобетонных высотой: до 3 м", 2, /Низкая уверенность/],
+      ["Установка полиэтиленовых электросварных муфт диаметром: 400 мм", 2, /Е9-2-7/],
+      ["Подвеска проводов ВЛ 6-10 кВ в населенной местности сечением: свыше 35", 3, /ТК I-4-10/],
+    ];
+    for (const [name, heads, source] of cases) {
+      const planned = stage(name);
+      expect(planned.durationDays, name).toBe(Math.ceil(66 / (heads * 11 * 2)));
+      expect(planned.benchmarkCrew.some((line) => line.kind === "labor" && line.count === heads), name).toBe(true);
+      expect(planned.note, name).toMatch(source);
+      expect(planned.note, name).toMatch(/Допущение, подтвердить ПТО/);
+    }
+    expect(stage("Разборка опор из шпальных клеток (1 шпала - 0,125 м3)").note).toMatch(/состав звена, не всей бригады/);
+    expect(stage("Подвеска проводов ВЛ 6-10 кВ в населенной местности сечением: свыше 35").note).not.toMatch(/состав звена/);
+    for (const name of [
+      "Работа на отвале",
+      "Вывоз мусора",
+      "Установка баков",
+      "Сверление отверстий под анкеры",
+      "Разъединители 10 кВ",
+      "Высокопрочные болты",
+      "Силикатизация грунтов",
+      "Асфальтобетон с добавкой 27-07",
+      "Гаражи, контейнерные здания",
+    ]) {
+      expect(stage(name).durationDays, name).toBeNull();
+      expect(stage(name).note, name).toMatch(/Нужна бригада/);
+    }
+    expect(stage("Бетонирование монолитной плиты").benchmarkCrew.find((line) => line.role === "Бетонщики")?.count).toBe(4);
+    expect(stage("Устройство монолитного фундамента").benchmarkCrew.find((line) => line.role === "Монтажники")?.count).toBe(4);
+    expect(stage("Разработка грунта экскаватором").benchmarkCrew.find((line) => line.role === "Машинист экскаватора")?.count).toBe(2);
+    expect(stage("Монтаж полиэтиленового трубопровода").benchmarkCrew.find((line) => line.role === "Монтажники")?.count).toBe(10);
+    expect(stage("Сварка стыков металлоконструкций").benchmarkCrew.find((line) => line.role === "Сварщики")?.count).toBe(2);
+    expect(stage("Демонтаж металлических конструкций").benchmarkCrew.find((line) => line.role === "Демонтажники")?.count).toBe(4);
+    expect(stage("Бурение скважин диаметром 450 мм").benchmarkCrew.find((line) => line.role === "Экскаватор")?.count).toBe(1);
+    const bore = planCommercialStage({
+      workName: "Бурение скважин диаметром 450 мм",
+      unit: "м",
+      volume: 716,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: { labor: 2648.0544, machine: 0 },
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(bore.durationDays).toBe(Math.ceil(2648.0544 / (2 * 11 * 2)));
+    const normOnly = (workName: string) => planCommercialStage({
+      workName,
+      unit: "м3",
+      volume: 10,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      normHours: 66,
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(normOnly("Бетонирование монолитной плиты").note).toMatch(/Нужна бригада/);
+    expect(normOnly("Устройство монолитного фундамента").note).toMatch(/Нужна бригада/);
+    expect(normOnly("Сварка стыков металлоконструкций").note).toMatch(/Нужна бригада/);
+    expect(normOnly("Демонтаж металлических конструкций").note).toMatch(/Нужна бригада/);
+    expect(normOnly("Конструкция сварная").durationDays).toBe(Math.ceil(66 / (4 * 11 * 2)));
+    expect(normOnly("Конструкция сварная").note).toMatch(/Е5-1-6/);
+  });
 });
 
 function inclusive(start: string, end: string): number {

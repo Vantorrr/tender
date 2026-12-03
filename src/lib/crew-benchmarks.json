@@ -67,5 +67,35 @@
   ],
   "demolition": [
     { "role": "Демонтажники", "count": 4, "kind": "labor" }
+  ],
+  "sleeperStack": [
+    { "role": "Такелажники", "count": 2, "kind": "labor" }
+  ],
+  "tamper": [
+    { "role": "Землекоп", "count": 1, "kind": "labor" }
+  ],
+  "siteCleanup": [
+    { "role": "Рабочий", "count": 1, "kind": "labor" }
+  ],
+  "painting": [
+    { "role": "Маляры", "count": 3, "kind": "labor" }
+  ],
+  "weldedStructure": [
+    { "role": "Рабочие", "count": 4, "kind": "labor" }
+  ],
+  "bracket": [
+    { "role": "Рабочие", "count": 3, "kind": "labor" }
+  ],
+  "precastTray": [
+    { "role": "Рабочие", "count": 3, "kind": "labor" }
+  ],
+  "monolithWall": [
+    { "role": "Рабочие", "count": 2, "kind": "labor" }
+  ],
+  "polyethylene": [
+    { "role": "Рабочие", "count": 2, "kind": "labor" }
+  ],
+  "overheadLine": [
+    { "role": "Рабочие", "count": 3, "kind": "labor" }
   ]
 }
