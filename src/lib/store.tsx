@@ -12,7 +12,7 @@ import {
 } from "react";
 import { SUMMARY_UNCHANGED, summaryRefreshNotice } from "@/lib/summary-notice";
 import type { ShiftProfile } from "@/lib/tender-logic-settings";
-import { createSeedData } from "./seed";
+import { emptyAppData } from "./empty-app-data";
 import { api, setClientToken } from "./api";
 import type {
   AppData,
@@ -178,7 +178,7 @@ function applyBootstrap(
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
-  const [data, setData] = useState<AppData>(createSeedData);
+  const [data, setData] = useState<AppData>(emptyAppData);
   const dataRef = useRef(data);
   dataRef.current = data;
   const [user, setUser] = useState<PublicUser | null>(null);
@@ -189,7 +189,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!me.user) {
         setClientToken(null);
         setUser(null);
-        setData(createSeedData());
+        setData(emptyAppData());
         return;
       }
       const boot = await api<BootstrapResponse>("/api/bootstrap");
@@ -263,7 +263,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     setClientToken(null);
     setUser(null);
-    setData(createSeedData());
+    setData(emptyAppData());
   }, []);
 
   const requestRecovery = useCallback(async (email: string) => {

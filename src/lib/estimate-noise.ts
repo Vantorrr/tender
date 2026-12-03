@@ -44,11 +44,19 @@ export function isGluedQuantity(name: string, quantity: number | null | undefine
   return false;
 }
 
+/** A stored row whose code or name is only an approval stamp. */
+export function rowIsApprovalBanner(row: { name?: string; code?: string }): boolean {
+  if (isApprovalBanner(row.name ?? "", row.code ?? "")) return true;
+  const tail = (row.code ?? "").split("·").pop()?.trim() ?? "";
+  return Boolean(tail) && tail !== (row.code ?? "").trim() && isApprovalBanner(tail);
+}
+
 export function isUnusableEstimateLine(row: { name?: string; code?: string; unit?: string; quantity?: number }): boolean {
   const name = row.name ?? "";
   return isEstimateNoiseRow(name, row.code ?? "")
     || isNumericUnit(row.unit)
-    || isGluedQuantity(name, row.quantity);
+    || isGluedQuantity(name, row.quantity)
+    || rowIsApprovalBanner(row);
 }
 
 /** Saved rows whose unit is a price or that still contain overhead totals. */

@@ -17,5 +17,8 @@ describe("aiFailureBannerText", () => {
     expect(aiFailureBannerText("ИИ-анализ не выполнен: Пустой ответ модели")).toBe(
       "ИИ не выполнен: Пустой ответ модели"
     );
+    expect(aiFailureBannerText("ИИ-анализ недоступен: проверьте баланс/ключ OpenRouter")).toBe(
+      "ИИ-анализ недоступен: проверьте баланс/ключ OpenRouter"
+    );
   });
 });

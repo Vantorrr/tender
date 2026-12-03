@@ -34,7 +34,7 @@ import { recentPaymentId } from "@/lib/duplicate-click";
 import { supplyNeedKey } from "@/lib/supply-need";
 import { paymentAmountError, paymentTypeForSave } from "@/lib/money-payments";
 import { buildStagesFromEstimatePositions, calendarDurationDays, estimateStageBalance, GPR_DATES_MISSING, periodFromDocumentText } from "@/lib/estimate-stages";
-import { estimatePositionsLookBroken, isEstimateHourRow, isNumericUnit, isUnusableEstimateLine } from "@/lib/estimate-noise";
+import { estimatePositionsLookBroken, isEstimateHourRow, isNumericUnit, isUnusableEstimateLine, rowIsApprovalBanner } from "@/lib/estimate-noise";
 import {
   GPR_CREW_FROM_FILE4,
   GPR_DURATION_FROM_OUTPUT,
@@ -221,8 +221,15 @@ export function getBootstrap(user: User) {
       supplyRequests: (data.supplyRequests ?? []).filter((s) => s.orgId === orgId),
       suppliers: (data.suppliers ?? []).filter((s) => s.orgId === orgId),
       companyCards: (data.companyCards ?? []).filter((c) => c.orgId === orgId),
-      documents: data.documents.filter((d) => d.orgId === orgId),
-      calculations: data.calculations.filter((c) => c.orgId === orgId),
+      documents: data.documents.filter((d) => d.orgId === orgId).map((document) => (
+        document.estimatePositions
+          ? { ...document, estimatePositions: document.estimatePositions.filter((position) => !rowIsApprovalBanner(position)) }
+          : document
+      )),
+      calculations: data.calculations.filter((c) => c.orgId === orgId).map((calculation) => ({
+        ...calculation,
+        positions: calculation.positions.filter((position) => !rowIsApprovalBanner(position)),
+      })),
       schedules: data.schedules.filter((s) => s.orgId === orgId),
       moneyPlans: data.moneyPlans.filter((m) => m.orgId === orgId),
       risks: data.risks.filter((r) => r.orgId === orgId),
@@ -245,7 +252,10 @@ export function getBootstrap(user: User) {
           : [],
       smetaExchanges: data.smetaExchanges.filter(
         (s) => isSuper || (s.orgId ?? "org-alfa") === orgId
-      ),
+      ).map((exchange) => ({
+        ...exchange,
+        discrepancies: exchange.discrepancies.filter((row) => !rowIsApprovalBanner(row)),
+      })),
       directories: data.directories,
       roleHistory: data.roleHistory.filter((h) =>
         data.users.some(

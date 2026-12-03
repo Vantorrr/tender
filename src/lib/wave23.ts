@@ -260,6 +260,9 @@ export function analyticalNoteStructure(text: string): { verdict: number | null;
 }
 
 export function analysisFailureText(reason: string): string {
+  if (reason.includes("ИИ-анализ недоступен: проверьте баланс/ключ OpenRouter")) {
+    return "ИИ-анализ недоступен: проверьте баланс/ключ OpenRouter";
+  }
   const clean = reason
     .replace(/OCR\s*\([^)]*\)\s*:?/giu, "")
     .replace(/tesseract failed:\s*/giu, "")
