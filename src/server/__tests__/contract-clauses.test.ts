@@ -54,6 +54,8 @@ describe("contract clauses from the source document", () => {
   it("picks a contract by category or by the project-contract name, not by an appendix title", () => {
     expect(isContractDocument({ category: "contract", fileName: "Приложение 4.xlsx", title: "Снегоборьба" })).toBe(true);
     expect(isContractDocument({ fileName: "Проект договора ТОФ-ЭПВГ.docx", title: "Проект договора" })).toBe(true);
+    expect(isContractDocument({ fileName: "Договор.docx", title: "Договор" })).toBe(true);
+    expect(isContractDocument({ fileName: "Контракт.pdf", title: "Контракт" })).toBe(true);
     expect(isContractDocument({ category: "estimate", fileName: "Приложение 4.xlsx", title: "Снегоборьба" })).toBe(false);
     expect(isContractDocument({ fileName: "извещение.pdf", title: "Извещение" })).toBe(false);
   });

@@ -7,7 +7,7 @@ import {
 } from "@/server/contract-risk";
 import { readUpload } from "@/server/uploads";
 
-const CONTRACT_NAME = /проект\s+договор|\bдоговор\b|\bконтракт\b/iu;
+const CONTRACT_NAME = /проект\s+договор|(?<![а-яёa-z0-9])договор|(?<![а-яёa-z0-9])контракт/iu;
 
 /** A contract file, or a document the user explicitly picked. Appendices stay out unless they are marked as the contract. */
 export function isContractDocument(document: { category?: string; fileName?: string; title?: string }): boolean {
