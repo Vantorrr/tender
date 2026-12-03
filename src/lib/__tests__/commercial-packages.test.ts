@@ -469,6 +469,52 @@ describe("commercial package duration", () => {
     });
     expect(unknown.durationDays).toBeNull();
     expect(unknown.note).toMatch(/Нужна бригада/);
+    const hours = { labor: 88, machine: 0 };
+    const cable = planCommercialStage({
+      workName: "Прокладка кабеля в траншее",
+      unit: "м",
+      volume: 100,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: hours,
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(cable.benchmarkCrew.find((line) => line.role.includes("Электро"))?.count).toBe(4);
+    expect(cable.durationDays).toBe(Math.ceil(88 / (4 * 11 * 2)));
+    const ground = planCommercialStage({
+      workName: "Монтаж заземления",
+      unit: "шт",
+      volume: 10,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: hours,
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(ground.benchmarkCrew.some((line) => line.role.includes("Электро"))).toBe(true);
+    const foundation = planCommercialStage({
+      workName: "Устройство фундамента",
+      unit: "м3",
+      volume: 20,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: hours,
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(foundation.benchmarkCrew.find((line) => line.role === "Монтажники")?.count).toBe(4);
+    const base = planCommercialStage({
+      workName: "Устройство щебеночного основания",
+      unit: "м3",
+      volume: 50,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: hours,
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(base.benchmarkCrew.some((line) => line.role === "Экскаватор")).toBe(true);
   });
 
   it("keeps a volume row unconfirmed until someone confirms it", () => {

@@ -220,11 +220,15 @@ function heuristicDaily(name: string, unit: string | null): { perDay: number; no
 
 function directoryCrewForCustomerHours(name: string): BenchmarkCrewLine[] {
   if (matchSiteWorkKind(name) === "pipe") return directoryCrew("pipe");
+  const text = foldNormSearch(name);
+  if (/заземл|кабел/u.test(text)) return directoryCrew("cable");
   const type = workTypeHint(name);
   if (type === "earth" || type === "backfill") return directoryCrew("earth");
   if (type === "drilling") return directoryCrew("drilling");
   if (type === "concrete" || type === "rebar" || type === "formwork") return directoryCrew("concrete");
   if (type === "install") return directoryCrew("install");
+  if (/фундамент/u.test(text)) return directoryCrew("foundation");
+  if (type === "piles" && /щебен|пес(?:ок|к)|геомат|основан/u.test(text)) return directoryCrew("earth");
   return [];
 }
 
