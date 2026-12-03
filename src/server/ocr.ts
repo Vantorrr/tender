@@ -4,7 +4,7 @@
  * Never calls paid cloud OCR APIs.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { ocrFailureMessage, ocrPageLimitMessage } from "@/lib/wave23";
 import fs from "node:fs";
 import os from "node:os";
@@ -110,16 +110,62 @@ export function detectLocalOcrTools(): {
   };
 }
 
-function run(cmd: string, args: string[]): { ok: boolean; stdout: string; stderr: string } {
-  const result = spawnSync(cmd, args, {
-    encoding: "utf8",
-    maxBuffer: 8 * 1024 * 1024,
+function run(
+  cmd: string,
+  args: string[],
+): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    const maxOutputBytes = 8 * 1024 * 1024;
+    let outputBytes = 0;
+    let timedOut = false;
+    let outputExceeded = false;
+    let settled = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, 3 * 60 * 1000);
+    timeout.unref();
+
+    const finish = (result: { ok: boolean; stdout: string; stderr: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      resolve(result);
+    };
+    const collect = (target: Buffer[], chunk: Buffer) => {
+      outputBytes += chunk.length;
+      if (outputBytes > maxOutputBytes) {
+        outputExceeded = true;
+        child.kill("SIGKILL");
+        return;
+      }
+      target.push(chunk);
+    };
+
+    child.stdout.on("data", (chunk: Buffer) => collect(stdout, chunk));
+    child.stderr.on("data", (chunk: Buffer) => collect(stderr, chunk));
+    child.on("error", (error) => {
+      finish({
+        ok: false,
+        stdout: Buffer.concat(stdout).toString("utf8"),
+        stderr: error.message,
+      });
+    });
+    child.on("close", (code) => {
+      finish({
+        ok: code === 0 && !timedOut && !outputExceeded,
+        stdout: Buffer.concat(stdout).toString("utf8"),
+        stderr: timedOut
+          ? "OCR subprocess превысил лимит времени (180 секунд)"
+          : outputExceeded
+            ? "OCR subprocess превысил лимит вывода (8 МБ)"
+            : Buffer.concat(stderr).toString("utf8"),
+      });
+    });
   });
-  return {
-    ok: result.status === 0,
-    stdout: result.stdout ?? "",
-    stderr: result.stderr ?? "",
-  };
 }
 
 /** Local free OCR via tesseract CLI (+ pdftoppm for rasterizing PDF pages). */
@@ -171,7 +217,7 @@ export class TesseractOcrProvider implements OcrProvider {
         if (tools.pdftotext) {
           const pdfPath = path.join(tmp, "doc.pdf");
           fs.writeFileSync(pdfPath, input.buffer);
-          const textLayer = run(tools.pdftotext, ["-layout", pdfPath, "-"]);
+          const textLayer = await run(tools.pdftotext, ["-layout", pdfPath, "-"]);
           const pages = textLayer.stdout
             .split("\f")
             .map((page) => page
@@ -224,7 +270,7 @@ export class TesseractOcrProvider implements OcrProvider {
         const pdfPath = path.join(tmp, "doc.pdf");
         fs.writeFileSync(pdfPath, input.buffer);
         const prefix = path.join(tmp, "page");
-        const raster = run(tools.pdftoppm, [
+        const raster = await run(tools.pdftoppm, [
           "-png",
           "-r",
           "200",
@@ -259,7 +305,7 @@ export class TesseractOcrProvider implements OcrProvider {
         }
         const chunks: string[] = [];
         for (const page of pages) {
-          const ocr = run(tools.tesseract, [
+          const ocr = await run(tools.tesseract, [
             path.join(tmp, page),
             "stdout",
             "-l",
@@ -314,7 +360,7 @@ export class TesseractOcrProvider implements OcrProvider {
       const ext = path.extname(lower) || ".png";
       const imgPath = path.join(tmp, `img${ext}`);
       fs.writeFileSync(imgPath, input.buffer);
-      const ocr = run(tools.tesseract, [
+      const ocr = await run(tools.tesseract, [
         imgPath,
         "stdout",
         "-l",

@@ -88,14 +88,154 @@ export function readableCitations(citations: Citation[]): Array<Citation & { dis
 
 export function submissionDeadlineFromCitations(citations: Citation[]): string | null {
   const date = String.raw`(?:\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+\d{4})`;
-  const pattern = new RegExp(String.raw`(?:срок\s+подачи(?:\s+(?:заявки|предложения))?|окончани[ея]\s+подачи(?:\s+(?:заявок|предложений))?|подать\s+предложение)[^\n]{0,100}?(${date})(?:\s*(?:г\.?|года))?(?:\s*(?:в|до)\s*(\d{1,2}:\d{2}))?`, "iu");
-  for (const citation of citations) {
-    const text = citationTextForDisplay(citation);
+  const trigger = /(?:срок\s+подачи(?:\s+(?:заявки|предложения))?|окончани[ея]\s+(?:срока\s+)?(?:подачи|при[её]ма)(?:\s+(?:заявок|предложений))?|подать\s+предложение)/iu;
+  const texts = citations.map(citationTextForDisplay);
+  const deadlines: Array<{ value: string; sourceFile: string; amendment: number | null }> = [];
+  for (let index = 0; index < citations.length; index += 1) {
+    const text = texts[index];
     if (!text) continue;
-    const match = text.match(pattern);
-    if (match) return `${match[1]}${match[2] ? `, ${match[2]}` : ""}`;
+    let clause = text;
+    for (let next = index + 1; next < citations.length && clause.length < 360; next += 1) {
+      const current = citations[index];
+      const following = citations[next];
+      if (current.sourceFile !== following.sourceFile || current.page !== following.page) break;
+      if (current.paragraph != null && following.paragraph != null && current.paragraph !== following.paragraph) break;
+      clause += ` ${texts[next] ?? ""}`;
+    }
+    const start = clause.search(trigger);
+    if (start < 0) continue;
+    const deadlineClause = clause.slice(start).split(/\r?\n/u, 1)[0].slice(0, 360);
+    const dateMatch = deadlineClause.match(new RegExp(date, "iu"));
+    if (!dateMatch) continue;
+    const time = deadlineClause.match(/\b(\d{1,2}:\d{2})\b/u)?.[1];
+    const amendmentMatch = citations[index].sourceFile.match(/изменени[ея][^0-9]{0,20}(\d+)/iu);
+    deadlines.push({
+      value: `${dateMatch[0]}${time ? `, ${time}` : ""}`,
+      sourceFile: citations[index].sourceFile,
+      amendment: amendmentMatch ? Number(amendmentMatch[1]) : null,
+    });
   }
-  return null;
+  const amended = deadlines.filter((deadline) => deadline.amendment != null);
+  if (amended.length) {
+    return amended.reduce((latest, candidate) =>
+      candidate.amendment! > latest.amendment! ? candidate : latest
+    ).value;
+  }
+  return deadlines[0]?.value ?? null;
+}
+
+export function submissionDeadlineHasPassed(value: string | null, now = new Date()): boolean {
+  if (!value) return false;
+  const months = new Map([
+    ["января", 0], ["февраля", 1], ["марта", 2], ["апреля", 3],
+    ["мая", 4], ["июня", 5], ["июля", 6], ["августа", 7],
+    ["сентября", 8], ["октября", 9], ["ноября", 10], ["декабря", 11],
+  ]);
+  const numeric = value.match(/^\s*(\d{1,2})[./](\d{1,2})[./](\d{4})(?:,\s*(\d{1,2}):(\d{2}))?\s*$/u);
+  const named = value.match(/^\s*(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(\d{4})(?:,\s*(\d{1,2}):(\d{2}))?\s*$/iu);
+  const isoDate = value.match(/^\s*(\d{4})-(\d{2})-(\d{2})$/u);
+
+  let year: number;
+  let month: number;
+  let day: number;
+  let hour: number;
+  let minute: number;
+  if (numeric) {
+    day = Number(numeric[1]);
+    month = Number(numeric[2]) - 1;
+    year = Number(numeric[3]);
+    hour = numeric[4] == null ? 23 : Number(numeric[4]);
+    minute = numeric[5] == null ? 59 : Number(numeric[5]);
+  } else if (named) {
+    day = Number(named[1]);
+    month = months.get(named[2]!.toLocaleLowerCase("ru-RU")) ?? -1;
+    year = Number(named[3]);
+    hour = named[4] == null ? 23 : Number(named[4]);
+    minute = named[5] == null ? 59 : Number(named[5]);
+  } else if (isoDate) {
+    year = Number(isoDate[1]);
+    month = Number(isoDate[2]) - 1;
+    day = Number(isoDate[3]);
+    hour = 23;
+    minute = 59;
+  } else {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) && parsed <= now.getTime();
+  }
+
+  if (month < 0 || month > 11 || day < 1 || day > 31 || hour > 23 || minute > 59) return false;
+  const deadlineUtc = Date.UTC(year, month, day, hour - 3, minute);
+  return deadlineUtc <= now.getTime();
+}
+
+export function withDocumentSubmissionDeadline(summary: string, deadline: string | null): string {
+  if (!deadline) return summary;
+  return summary.replace(
+    /Срок подачи:.*?(?=\s+Пакет:|\n|$)/u,
+    `Срок подачи: ${deadline} · из документа`,
+  );
+}
+
+export function nmckFromCitations(citations: Citation[]): {
+  rubles: number;
+  quote: string;
+  citationId: string;
+  sourceFile: string;
+} | null {
+  const term = /(?:(?<![\p{L}\p{N}])нмцк(?![\p{L}\p{N}])|начальн\p{L}*[^.\n]{0,50}?(?:цен\p{L}*|стоимост\p{L}*)|максимальн\p{L}*[^.\n]{0,30}?(?:цен\p{L}*|стоимост\p{L}*))/iu;
+  const amountPattern = /(\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[,.]\d{1,2})?|\d+(?:[,.]\d{1,2})?)(?:\s*\([^)]{0,180}\))?(?:\s*(тыс\.?|млн\.?))?\s*(?:руб(?:\.|лей|ля|ль)?|₽)(?:\s*(\d{1,2})\s*коп(?:еек|ейки|ейка)?)?/iu;
+  const found: Array<{
+    rubles: number;
+    quote: string;
+    citationId: string;
+    sourceFile: string;
+    amendment: number | null;
+  }> = [];
+
+  for (const citation of citations) {
+    const label = term.exec(citation.text);
+    if (!label || label.index == null) continue;
+    const tail = citation.text.slice(label.index + label[0].length)
+      .split(/\r?\n/u, 1)[0]
+      .split(/[.!?](?=\s+[А-ЯЁA-Z])/u, 1)[0]
+      .slice(0, 240);
+    const amount = amountPattern.exec(tail);
+    if (!amount) continue;
+
+    const amountStart = label.index + label[0].length + amount.index;
+    const amountEnd = amountStart + amount[0].length;
+    const beforeAmount = citation.text.slice(Math.max(0, amountStart - 180), amountStart);
+    const afterAmount = citation.text.slice(amountEnd, amountEnd + 48);
+    const isThreshold = /(?:^|[\s(])(?:не\s+менее|не\s+более|свыше|от)\s*$/iu.test(beforeAmount)
+      || /^\s*(?:(?:и|или)\s+более|свыше|не\s+менее|не\s+более)/iu.test(afterAmount);
+    if (isThreshold) continue;
+
+    const number = Number(amount[1]!.replace(/[ \u00a0\u202f]/g, "").replace(",", "."));
+    if (!Number.isFinite(number)) continue;
+    const unit = (amount[2] ?? "").toLocaleLowerCase("ru-RU");
+    const multiplier = unit.startsWith("млн") ? 1_000_000 : unit.startsWith("тыс") ? 1_000 : 1;
+    const cents = amount[3] ? Number(amount[3]) / 100 : 0;
+    const amendment = citation.sourceFile.match(/изменени[ея][^0-9]{0,20}№?\s*(\d+)/iu);
+    found.push({
+      rubles: Math.round((number * multiplier + cents) * 100) / 100,
+      quote: citation.text,
+      citationId: citation.id,
+      sourceFile: citation.sourceFile,
+      amendment: amendment ? Number(amendment[1]) : null,
+    });
+  }
+
+  if (!found.length) return null;
+  const numbered = found.filter((item) => item.amendment != null);
+  const latestAmendment = numbered.length
+    ? Math.max(...numbered.map((item) => item.amendment!))
+    : null;
+  const candidates = latestAmendment == null
+    ? found
+    : numbered.filter((item) => item.amendment === latestAmendment);
+  const first = candidates[0]!;
+  if (candidates.some((item) => Math.abs(item.rubles - first.rubles) > 0.01)) return null;
+  return first;
 }
 
 export function regionFromCitations(citations: Citation[]): string | null {

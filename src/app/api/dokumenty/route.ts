@@ -5,10 +5,15 @@ import {
   refreshProcurementAnalytics,
   updateDocument,
 } from "@/server/repo";
-import { archiveResultStatus, refreshAndMaybeAnalyzePackage } from "@/server/upload-package-analysis";
+import {
+  archiveResultStatus,
+  beginPackageUpload,
+  refreshAndMaybeAnalyzePackage,
+} from "@/server/upload-package-analysis";
 import { analyzeUpload } from "@/server/grand-smeta";
 import { ingestArchiveMembers } from "@/server/archive-ingest";
 import { config } from "@/server/config";
+import { queueDocumentOcrIfNeeded } from "@/server/document-ocr-worker";
 import {
   archiveExtractDir,
   detectArchiveFormat,
@@ -72,6 +77,8 @@ export async function POST(req: Request) {
           413
         );
       }
+      const releasePackageUpload = beginPackageUpload(user.id, procurementId);
+      try {
       const ext = file.name.split(".").pop()?.toLowerCase();
       const buf = Buffer.from(await file.arrayBuffer());
       const archiveFormat = detectArchiveFormat(file.name, buf);
@@ -181,7 +188,7 @@ export async function POST(req: Request) {
         String(form.get("title") ?? "").trim() || prepared.title;
       const tempId = uploadId();
       const stored = await saveUpload(tempId, file.name, buf);
-      createDocument(user.id, {
+      const { documentId } = createDocument(user.id, {
         orgId: user.orgId,
         procurementId,
         title,
@@ -192,8 +199,24 @@ export async function POST(req: Request) {
         fileSize: stored.fileSize,
         prepared,
       });
+      let uploadWarning: string | undefined;
+      try {
+        queueDocumentOcrIfNeeded({
+          actorId: user.id,
+          procurementId,
+          documentId,
+          prepared,
+        });
+      } catch (error) {
+        const reason = error instanceof Error ? error.message.slice(0, 200) : "ошибка очереди OCR";
+        uploadWarning = `Файл сохранён, но фоновый OCR не поставлен в очередь: ${reason}`;
+        console.error(`[истройка] не удалось поставить OCR в очередь для документа ${documentId}`, error);
+      }
       await refreshAndMaybeAnalyzePackage(user.id, procurementId);
-      return json(getBootstrap(user));
+      return json({ ...getBootstrap(user), ...(uploadWarning ? { uploadWarning } : {}) });
+      } finally {
+        releasePackageUpload();
+      }
     }
 
     const body = (await req.json()) as {

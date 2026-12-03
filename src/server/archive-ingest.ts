@@ -24,11 +24,12 @@ import { saveUpload } from "@/server/uploads";
 import { readAppData } from "@/server/db";
 import type { DocumentCategory, DocumentItem } from "@/lib/types";
 import { isLegacyXlsName } from "@/server/xls-workbook";
+import { queueDocumentOcrIfNeeded } from "@/server/document-ocr-worker";
 
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp"]);
 const TREE_FILE_CAP = 200;
 const TREE_BYTE_CAP = 256 * 1024 * 1024;
-const STALE_EXTRACT = /глубин|формат пока нельзя|формат не анализируется|не анализируется автоматически/i;
+const STALE_EXTRACT = /глубин|формат пока нельзя|формат не анализируется|не анализируется автоматически|OCR:/i;
 
 type ExtractedFile = ArchiveExtractResult["files"][number];
 
@@ -357,6 +358,7 @@ export async function ingestArchiveMembers(input: {
         ? { storedPath: prior.storedPath, fileSize: prior.fileSize ?? childBytes.length }
         : await saveUpload(childId, extractedFile.name, childBytes);
       const fileType = documentFileType(extractedFile.name);
+      let documentId: string;
       if (prior) {
         reanalyzeDocument(input.userId, prior.id, prepared);
         updateDocument(input.userId, prior.id, {
@@ -364,9 +366,9 @@ export async function ingestArchiveMembers(input: {
           status: prepared.status,
           fileType: IMAGE_EXTENSIONS.has(ext) ? "other" : fileType,
           parentDocumentId: input.parentDocumentId,
-        archiveMemberPath,
+          archiveMemberPath,
         });
-        analyzedFiles.push({ name: extractedFile.relativePath, documentId: prior.id, status: "analyzed" });
+        documentId = prior.id;
       } else {
         const child = createDocument(input.userId, {
           orgId: input.orgId,
@@ -379,10 +381,28 @@ export async function ingestArchiveMembers(input: {
           fileSize: stored.fileSize,
           prepared,
           parentDocumentId: input.parentDocumentId,
-        archiveMemberPath,
+          archiveMemberPath,
         });
-        analyzedFiles.push({ name: extractedFile.relativePath, documentId: child.documentId, status: "analyzed" });
+        documentId = child.documentId;
       }
+      let ocrQueued = false;
+      try {
+        ocrQueued = queueDocumentOcrIfNeeded({
+          actorId: input.userId,
+          procurementId: input.procurementId,
+          documentId,
+          prepared,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message.slice(0, 160) : "ошибка очереди OCR";
+        errors.push(`${extractedFile.relativePath}: OCR не поставлен в очередь: ${message}`);
+        console.error(`[истройка] не удалось поставить OCR в очередь для документа ${documentId}`, error);
+      }
+      analyzedFiles.push({
+        name: extractedFile.relativePath,
+        documentId,
+        status: ocrQueued ? "ocr_queued" : "analyzed",
+      });
       input.budget.files += 1;
       input.budget.bytes += childBytes.length;
     } catch (error) {

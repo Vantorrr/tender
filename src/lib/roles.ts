@@ -156,6 +156,7 @@ export const JOB_STATUS_LABELS: Record<string, string> = {
 export const JOB_TYPE_LABELS: Record<string, string> = {
   procurement_sync: "Синхронизация закупок",
   document_reanalyze: "Повторный разбор документа",
+  document_ocr: "Фоновый OCR документа",
 };
 
 export const ACTION_LABELS: Record<string, string> = {

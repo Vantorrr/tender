@@ -78,6 +78,23 @@ describe("manual procurement file upload", () => {
     expect(readAppData().procurements.find((item) => item.id === procurement.id)?.analytics?.citations.length).toBeGreaterThan(0);
   });
 
+  it("extracts work quantities from a VOR workbook using the standard 'Ед. изм.' header", async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("ВОР итог");
+    sheet.getCell("A1").value = "Ведомость объемов и стоимости работ";
+    sheet.getRow(4).values = ["№ п/п", "Наименование работ", "Ед. изм.", "Объем", "Цена за ед., руб.", "Всего стоимость, руб."];
+    sheet.getRow(5).values = [1, "Лидерное бурение", "п.м.", 2916, 0, 0];
+    sheet.getRow(6).values = [2, "Вибропогружение шпунтового ограждения Л5-УМ", "п.м.", 4116, 0, 0];
+    const bytes = Buffer.from(await workbook.xlsx.writeBuffer());
+
+    const analysis = await analyzeUpload("Приложение № 1 ВОиСР.xlsx", "xlsx", bytes);
+
+    expect(analysis.positions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "Лидерное бурение", unit: "п.м.", quantity: 2916 }),
+      expect.objectContaining({ name: "Вибропогружение шпунтового ограждения Л5-УМ", unit: "п.м.", quantity: 4116 }),
+    ]));
+  });
+
   it("marks a successfully unpacked and analyzed archive as complete", async () => {
     const procurement = readAppData().procurements.find((item) => item.orgId === "org-alfa")!;
     const workbook = new ExcelJS.Workbook();

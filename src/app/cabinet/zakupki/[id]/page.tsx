@@ -23,13 +23,13 @@ import { api, downloadUrl, getClientToken } from "@/lib/api";
 import { DocumentWebPreview } from "@/components/document-web-preview";
 import { visibleProcurementSource } from "@/lib/display";
 import { formatDate, formatDateTime, formatMoney, formatNumber, formatQuantity, needByPhrase, roundQuantity, sameRoundedQuantity } from "@/lib/format";
-import { citationTopicLabel, isShownConfirmation, readableCitations, regionFromCitations, submissionDeadlineFromCitations } from "@/lib/citation-display";
+import { citationTopicLabel, isShownConfirmation, nmckFromCitations, readableCitations, regionFromCitations, submissionDeadlineFromCitations, submissionDeadlineHasPassed, withDocumentSubmissionDeadline } from "@/lib/citation-display";
 import { SUMMARY_FRESH, SUMMARY_UNCHANGED } from "@/lib/summary-notice";
 import { calcMemoState, citationHref, costIsPartial, costIsUncalculated, draftCostPhrase, honestReadinessText, moneyRu, rowCountNominative } from "@/lib/wave23";
 import { COMMITTEE_UNSET, buildCommitteeSnapshot, committeeValueText, nmckAtOrBelowCostWarning, positionFeedsOfficialCost } from "@/lib/tender-logic-settings";
 import { pickLastExchangeForProcurement } from "@/lib/obmen-for-procurement";
 import { ANALYSIS_IMPORTANCE_LABELS, ANALYSIS_TOPIC_CHECKLIST } from "@/lib/ai-topics";
-import { buildProjectAnalytics, filledOverviewBlocks, PARTICIPATE_LABELS, visibleCheckItems } from "@/lib/project-analytics";
+import { buildProjectAnalytics, filledOverviewBlocks, insufficientReadinessReason, PARTICIPATE_LABELS, visibleCheckItems } from "@/lib/project-analytics";
 import { parseDecimalRu } from "@/lib/decimal-ru";
 import { PAYMENT_AMOUNT_ERROR, PAYMENT_BUCKET_LABELS, paymentBucket, paymentTotals, type PaymentBucket } from "@/lib/money-payments";
 import { userHasSection } from "@/lib/acl";
@@ -497,8 +497,32 @@ export default function ZakupkaDetailPage() {
 
   const analytics = procurement.analytics;
   const memoState = calcMemoState(calc);
-  const shownSummary = analytics ? honestReadinessText(analytics.summary, memoState) : "";
   const checkItems = visibleCheckItems(documentGaps, docs);
+  const sourceDeadline = submissionDeadlineFromCitations(
+    docs.flatMap((document) => document.citations ?? []),
+  );
+  const decisionDeadline = procurement.deadline || sourceDeadline;
+  const sourceNmck = nmckFromCitations(docs.flatMap((document) => document.citations ?? []));
+  const cardNmck = procurement.nmck ?? sourceNmck?.rubles ?? null;
+  const readinessReason = analytics ? insufficientReadinessReason({
+    recommendation: analytics.recommendation,
+    missingInputs: checkItems,
+    nmck: cardNmck,
+    cost: memoState?.cost ?? analytics.economics?.cost ?? null,
+    missingRates: memoState?.missingRates ?? analytics.economics?.missingRates ?? 0,
+    economicsComplete: analytics.economics?.complete,
+    profit: analytics.economics?.profit,
+    deadlineExpired: submissionDeadlineHasPassed(decisionDeadline),
+  }) : null;
+  const readinessSummary = readinessReason
+    ? analytics?.summary.replace("Данных недостаточно для уверенного решения.", readinessReason) ?? ""
+    : analytics?.summary ?? "";
+  const shownSummary = analytics
+    ? withDocumentSubmissionDeadline(
+      honestReadinessText(readinessSummary, memoState),
+      sourceDeadline,
+    )
+    : "";
   const overviewCitations = analytics?.citations?.length ? analytics.citations : docs.flatMap((document) => document.citations ?? []);
   const overviewBlocks = analytics || docs.length > 0 ? filledOverviewBlocks({
     summary: shownSummary,
@@ -539,7 +563,6 @@ export default function ZakupkaDetailPage() {
   const documentRegion = docs.map((document) => meaningfulMetadata(document.analysis?.region)).find(Boolean);
   const sourceRegion = meaningfulMetadata(procurement.region) || documentRegion || regionFromCitations(analytics?.citations ?? []);
   const sourceZone = docs.map((document) => meaningfulMetadata(document.analysis?.zone)).find(Boolean);
-  const sourceDeadline = submissionDeadlineFromCitations(analytics?.citations ?? []);
   const cardDeadline = procurement.deadline && Number.isFinite(new Date(procurement.deadline).getTime())
     ? formatDateTime(procurement.deadline)
     : sourceDeadline ? `${sourceDeadline} · из документа` : "Не найден в карточке и документах";
@@ -1191,13 +1214,14 @@ export default function ZakupkaDetailPage() {
                 <div>
                   <dt className="text-[var(--tk-muted)]">НМЦК</dt>
                   <dd className="font-semibold">
-                    {formatMoney(procurement.nmck)}
+                    {formatMoney(cardNmck)}
+                    {procurement.nmck == null && sourceNmck ? <span className="ml-1 text-xs font-normal text-[var(--tk-muted)]">· из документа</span> : null}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-[var(--tk-muted)]">Срок подачи</dt>
                   <dd className="font-semibold">
-                    {formatDateTime(procurement.deadline)}
+                    {cardDeadline}
                   </dd>
                 </div>
                 <div>
@@ -1814,7 +1838,7 @@ export default function ZakupkaDetailPage() {
                     && calc.costSummary.C0 > 0,
                   );
                   const frame = calc.committeeSnapshot ?? buildCommitteeSnapshot({
-                    nmck: procurement.nmck,
+                    nmck: cardNmck,
                     officialCost: calc.costSummary?.C,
                     officialConfirmed: confirmed,
                   });

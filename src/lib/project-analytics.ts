@@ -300,3 +300,41 @@ export const PARTICIPATE_LABELS: Record<ParticipateRecommendation, string> = {
   do_not_participate: "Не участвовать (условно)",
   insufficient_data: "Недостаточно данных",
 };
+
+export function insufficientReadinessReason(input: {
+  recommendation: ParticipateRecommendation;
+  missingInputs: string[];
+  nmck: number | null;
+  cost: number | null;
+  missingRates: number;
+  economicsComplete?: boolean;
+  profit?: number | null;
+  deadlineExpired?: boolean;
+}): string | null {
+  if (input.recommendation !== "insufficient_data") return null;
+
+  const reasons: string[] = [];
+  if (input.deadlineExpired) reasons.push("срок подачи истёк");
+  if (input.nmck == null) reasons.push("НМЦК не заполнена в карточке");
+  if (input.missingRates > 0) {
+    reasons.push(`нет ставок компании для ${input.missingRates} строк`);
+  } else if (input.cost == null || input.economicsComplete === false) {
+    reasons.push("нет полного ресурсного расчёта себестоимости");
+  }
+  if (input.economicsComplete && input.profit == null) reasons.push("прибыль не рассчитана");
+
+  const sourceGaps = input.missingInputs.filter((item) =>
+    /нет доступных исходных файлов|не приложен или недоступен|не найден проект договора|не найдено тз|ошибк\p{L}*\s+извлечен|не дал проверяемых выдержек|противореч|конфликт|незакрыт\p{L}*\s+риск/iu.test(item)
+  );
+  reasons.push(...sourceGaps.slice(0, 2));
+
+  if (!reasons.length) {
+    const reviewItem = input.missingInputs.find((item) =>
+      !/смета заказчика не приложена|собственная ресурсная калькуляция/iu.test(item)
+    );
+    if (reviewItem) reasons.push(reviewItem);
+  }
+  if (!reasons.length) reasons.push("нужно проверить исходные документы и расчёт");
+
+  return `Причина: ${reasons.join("; ")}.`;
+}

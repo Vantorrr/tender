@@ -1,5 +1,5 @@
 import type { Citation, DocumentItem, ProjectAnalytics, Procurement } from "@/lib/types";
-import { regionFromCitations, submissionDeadlineFromCitations } from "@/lib/citation-display";
+import { nmckFromCitations, regionFromCitations, submissionDeadlineFromCitations } from "@/lib/citation-display";
 import { visibleProcurementNumber } from "@/lib/pipeline";
 import { aiAnalysisFailureStatus } from "@/lib/ai-status";
 import { ANALYSIS_IMPORTANCE_LABELS, ANALYSIS_TOPIC_LABELS } from "@/lib/ai-topics";
@@ -158,6 +158,7 @@ export function keyPackageFacts(citations: Citation[], limit = 12): string[] {
   const rules = [
     /срок\s+подач(?:[^\n.]|\.(?=\d)){0,90}/iu,
     /нмцк(?:[^\n.]|\.(?=\d)){0,80}/iu,
+    /начальн\p{L}*[^.\n]{0,50}?(?:цен\p{L}*|стоимост\p{L}*)[^\n.]{0,80}/iu,
     /аванс(?:[^\n.]|\.(?=\d)){0,70}/iu,
     /гарантийн(?:[^\n.]|\.(?=\d)){0,70}/iu,
     /обеспечен\p{L}*\s+заяв(?:[^\n.]|\.(?=\d)){0,70}/iu,
@@ -725,6 +726,8 @@ export async function analyzeProjectPackageWithModel(
   company?: AnalysisCompanyContext
 ): Promise<ProjectAnalytics> {
   const packageDocuments = documents.filter((document) => document.procurementId === procurement.id);
+  const sourcedNmck = nmckFromCitations(deterministic.citations);
+  const nmck = procurement.nmck ?? sourcedNmck?.rubles ?? null;
   const packageRegion = procurement.region.trim() || packageDocuments.map((document) => document.analysis?.region.trim()).find(Boolean) || regionFromCitations(deterministic.citations) || "не указан";
   const packageDeadline = formatDeadlineForBrief(procurement.deadline.trim() || submissionDeadlineFromCitations(deterministic.citations) || "не найден в загруженных документах");
   const selectedPackageCitations = selectAnalysisCitations(deterministic.citations, PROJECT_ANALYSIS_CITATION_LIMIT);
@@ -742,7 +745,7 @@ export async function analyzeProjectPackageWithModel(
       customer: procurement.customer,
       region: packageRegion,
       workType: procurement.workType,
-      nmck: procurement.nmck,
+      nmck,
       deadline: packageDeadline,
     },
     keyFacts,
@@ -752,7 +755,7 @@ export async function analyzeProjectPackageWithModel(
       decisionRule: "Отсутствие сметы заказчика не блокирует решение, если собственная ресурсная калькуляция полная. Учитывай договорные риски и профиль ресурсов компании.",
     },
     economics: economics ? {
-      procurementMaximumPrice: procurement.nmck,
+      procurementMaximumPrice: nmck,
       contractorCost: economics.cost,
       priceBeforeVat: economics.priceExVat ?? null,
       priceWithVat: economics.priceWithVat,
@@ -764,7 +767,7 @@ export async function analyzeProjectPackageWithModel(
       missingInputs: economicMissingInputs(economics),
       note: "Это детерминированный черновой расчёт по ставкам компании, не смета заказчика. Используй переданные стоимость, цену, прибыль и рентабельность; не пересчитывай и не называй запас до НМЦК прибылью. Если расчёт неполный или цена/НМЦК не сопоставимы по НДС, рекомендация должна быть insufficient_data.",
     } : {
-      procurementMaximumPrice: procurement.nmck,
+      procurementMaximumPrice: nmck,
       note: "Черновой ресурсный расчёт отсутствует. Не выдавай рекомендацию участвовать без него; верни insufficient_data.",
     },
     company: {
@@ -880,13 +883,13 @@ export async function analyzeProjectPackageWithModel(
   );
   const missingServices = !company?.serviceCatalogPresent;
   const economicsComplete = Boolean(economics && !economics.incomplete && economics.cost != null &&
-    economics.priceExVat != null && economics.priceWithVat != null && economics.profit != null && procurement.nmck != null);
+    economics.priceExVat != null && economics.priceWithVat != null && economics.profit != null && nmck != null);
   const hasOpenHighRisk = Boolean(company?.riskRemarks.some((risk) =>
     risk.severity === "high" && risk.status !== "zakryto" && risk.status !== "prinyato"
   ));
   const positiveProfit = economics?.profit != null && economics.profit > 0;
   const priceComparable = economics != null && !nmckComparisonBlocked(economics.cost, economics.missingRates, economics.priceWithVat);
-  const priceWithinMaximum = priceComparable && economics?.priceWithVat != null && procurement.nmck != null && economics.priceWithVat <= procurement.nmck;
+  const priceWithinMaximum = priceComparable && economics?.priceWithVat != null && nmck != null && economics.priceWithVat <= nmck;
   const decisionReady = hardCoverageGaps.length === 0 && !missingServices && !hasOpenHighRisk && economicsComplete && positiveProfit && priceWithinMaximum;
 
   // Model can only choose once source coverage, company profile and full
@@ -901,7 +904,7 @@ export async function analyzeProjectPackageWithModel(
     hasCriticalEvidence,
     modelNamedGaps
   );
-  const priceStop = priceComparable && economics?.priceWithVat != null && procurement.nmck != null && economics.priceWithVat > procurement.nmck;
+  const priceStop = priceComparable && economics?.priceWithVat != null && nmck != null && economics.priceWithVat > nmck;
   const profitStop = Boolean(economics?.profit != null && economics.profit <= 0 && economicsComplete);
   if (priceStop || profitStop) recommendation = "do_not_participate";
   const conflictNotes = sanitizeCustomerQuestions(result.missingInputs, visibleCorpus).filter(describesConflict);
@@ -912,7 +915,7 @@ export async function analyzeProjectPackageWithModel(
     texts: accepted.map((item) => item.text),
   }) || Boolean(priceConflict);
   recommendation = recommendationAfterConflict(recommendation, hasDataConflict, priceStop || profitStop);
-  let reportedGaps = missingInputs;
+  const reportedGaps = missingInputs;
 
   const costPhrase = economics ? draftCostPhrase(economics.cost, economics.missingRates) : "";
   const economicSummary = !economics
@@ -929,7 +932,7 @@ export async function analyzeProjectPackageWithModel(
           cost: economics.cost,
           missingRates: economics.missingRates,
           priceWithVat: economics.priceWithVat,
-          nmck: procurement.nmck,
+          nmck,
           style: "headroom",
         })
       ].filter(Boolean).join(" ");
@@ -938,8 +941,11 @@ export async function analyzeProjectPackageWithModel(
     : deterministic.quality?.status === "needs_review"
       ? "Часть источников требует ручной проверки."
       : "Источников недостаточно для окончательной рекомендации.";
+  const packageNmck = nmck == null
+    ? "не подтверждена"
+    : `${nmck} ₽${procurement.nmck == null && sourcedNmck ? ` · источник: ${sourcedNmck.sourceFile}` : ""}`;
   const packageBrief = [
-    `Закупка: ${procurement.title}${procurement.number ? ` · ${visibleProcurementNumber(procurement)}` : ""}. Заказчик: ${procurement.customer || "не указан"}. Регион: ${packageRegion}. Срок подачи: ${packageDeadline}.`,
+    `Закупка: ${procurement.title}${procurement.number ? ` · ${visibleProcurementNumber(procurement)}` : ""}. Заказчик: ${procurement.customer || "не указан"}. Регион: ${packageRegion}. НМЦК: ${packageNmck}. Срок подачи: ${packageDeadline}.`,
     `Пакет: ${packageDocuments.length} документов, ${selectedPackageCitations.length} из ${deterministic.citations.length} выдержек передано модели. ${sourceStatus}`,
     reportedGaps.length ? "Есть пункты для проверки; они перечислены ниже." : "Блокирующих пробелов по покрытию не отмечено.",
     decisionReady && !company?.resourceAvailabilityTracked ? "Решение по экономике и профилю предварительное: календарь фактической загрузки техники/бригад не подключён." : null,
@@ -1067,6 +1073,7 @@ export function buildProjectAnalysisFallback(
   company: AnalysisCompanyContext | undefined,
   failure: string
 ): ProjectAnalytics {
+  const nmck = procurement.nmck ?? nmckFromCitations(deterministic.citations)?.rubles ?? null;
   const companyGaps = companyAnalysisMissingInputs(company);
   const missingInputs = [...new Set([
     ...deterministic.missingInputs,
@@ -1081,9 +1088,9 @@ export function buildProjectAnalysisFallback(
   const profitabilityPercent = economics?.profitabilityPercent ?? null;
   const revenueMarginPercent = economics?.revenueMarginPercent ?? null;
   const calculationsReady = Boolean(economics && !economics.incomplete && cost != null &&
-    priceExVat != null && priceWithVat != null && profit != null && procurement.nmck != null);
+    priceExVat != null && priceWithVat != null && profit != null && nmck != null);
   const priceTooHigh = !nmckComparisonBlocked(cost, economics?.missingRates ?? 0, priceWithVat)
-    && priceWithVat != null && procurement.nmck != null && priceWithVat > procurement.nmck;
+    && priceWithVat != null && nmck != null && priceWithVat > nmck;
   const noProfit = profit != null && profit <= 0;
   let recommendation: ProjectAnalytics["recommendation"] = "insufficient_data";
   if (priceTooHigh || (calculationsReady && noProfit)) recommendation = "do_not_participate";
@@ -1104,7 +1111,7 @@ export function buildProjectAnalysisFallback(
     }),
     economics.repriceNotCost ? "Справочная переоценка сметы заказчика себестоимостью не считается, и по ней нельзя подтвердить участие." : null,
     nmckComparisonPhrase({
-      cost, missingRates: economics.missingRates, priceWithVat, nmck: procurement.nmck, style: "compare",
+      cost, missingRates: economics.missingRates, priceWithVat, nmck, style: "compare",
     }),
     ...economicMissingInputs(economics),
   ].filter(Boolean).join(" ") : "Собственная ресурсная калькуляция отсутствует.";
