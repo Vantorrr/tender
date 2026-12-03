@@ -7,12 +7,18 @@ import {
 } from "@/server/contract-risk";
 import { readUpload } from "@/server/uploads";
 
-const CONTRACT_NAME = /проект\s+договор|(?<![а-яёa-z0-9])договор|(?<![а-яёa-z0-9])контракт/iu;
+const CONTRACT_HEAD = /^(?:\d+[\s.)-]*)?(?:проект\s+)?(?:договор|контракт)(?:а|у|ом|е|ы|ов|ам|ами|ах)?(?![а-яё])/iu;
+
+/** The file or title itself is the contract, not a passing mention such as «к договору» or «договорная цена». */
+function contractHeading(value: string): boolean {
+  const bare = value.replace(/\.[a-z0-9]{1,5}$/iu, "").replace(/^[«"(\s]+/u, "").trim();
+  return CONTRACT_HEAD.test(bare);
+}
 
 /** A contract file, or a document the user explicitly picked. Appendices stay out unless they are marked as the contract. */
 export function isContractDocument(document: { category?: string; fileName?: string; title?: string }): boolean {
   if (document.category === "contract") return true;
-  return CONTRACT_NAME.test(`${document.title ?? ""} ${document.fileName ?? ""}`);
+  return contractHeading(document.title ?? "") || contractHeading(document.fileName ?? "");
 }
 
 export function selectContractDocuments<T extends { id: string; category?: string; fileName?: string; title?: string }>(
