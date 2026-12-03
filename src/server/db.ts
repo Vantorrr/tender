@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import {
@@ -11,6 +11,7 @@ import { ensureStageResources } from "@/lib/gpr-resources";
 import { recomputeEntriesFromDaily } from "@/lib/plan-fact-agg";
 import { linkEstimateWorksToStages, productionEntriesFromGpr } from "@/lib/plan-from-gpr";
 import { createSeedData } from "@/lib/seed";
+import { usersForSeed } from "@/server/seed-guard";
 import { ensureT25uTestFixture } from "@/lib/t25u-test-fixture";
 import type { AppData } from "@/lib/types";
 import { config, dbPath } from "@/server/config";
@@ -22,7 +23,7 @@ import {
   ocrConfigured,
 } from "@/server/ocr";
 import { modelConfigured, setLlmTelemetrySink, type LlmCallTelemetry } from "@/server/openrouter";
-import { hashPassword } from "@/server/passwords";
+import { hashPassword, isStoredSecret } from "@/server/passwords";
 import { procurementSourceStatus } from "@/server/procurement-source";
 import { sanitizeSyncDetail } from "@/lib/wave23";
 import { ensureClientNormCatalogs } from "@/server/client-norms";
@@ -175,20 +176,23 @@ function readProcurementSyncStatus(): PersistedProcurementSync | null {
   }
 }
 
+function randomSeedPassword(): string {
+  return randomBytes(18).toString("base64url");
+}
+
 function hashSeedUsers(data: AppData): AppData {
   return {
     ...data,
-    users: data.users.map((u) => {
-      const password =
-        u.password && u.password.includes(":")
-          ? u.password
-          : hashPassword(u.password ?? "Demo123!");
+    users: usersForSeed(data.users).map((u) => {
+      const password = isStoredSecret(u.password)
+        ? u.password!
+        : hashPassword(u.password || randomSeedPassword());
       const next: AppData["users"][number] = { ...u, password };
       delete next.secretKey;
       delete next.hasSecretKey;
       if (u.secretKey) {
         next.secretKeyHash = hashPassword(u.secretKey);
-      } else if (!next.secretKeyHash) {
+      } else if (!next.secretKeyHash && process.env.NODE_ENV !== "production") {
         if (u.id === "u-super") {
           next.secretKeyHash = hashPassword(DEMO_SECRET_KEYS.super);
         } else if (u.id === "u-admin") {

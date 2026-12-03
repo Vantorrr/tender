@@ -10,6 +10,16 @@ function isPicketLabel(name: string): boolean {
   return /^пк\s*\d+.*\bдо\s*пк\b/iu.test(name.replace(/\s+/g, " ").trim());
 }
 
+/**
+ * Title-block stamps. They sit above the estimate table and are not positions,
+ * even when a nearby cell holds a year or a signature date.
+ */
+export function isApprovalBanner(name: string, code = ""): boolean {
+  const head = `${code} ${name}`.replace(/\s+/g, " ").trim();
+  if (!head) return false;
+  return /^(?:утверждаю|утверждено|согласовано|согласовал[аи]?|должность|подпись|м\.?\s*п\.?)(?:\s|$|[:.])/iu.test(head);
+}
+
 /** Rows that are totals or overhead norms, not work or resources. */
 export function isEstimateNoiseRow(name: string, code = ""): boolean {
   const text = `${code} ${name}`.replace(/\s+/g, " ").trim();

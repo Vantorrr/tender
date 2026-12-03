@@ -1,5 +1,14 @@
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 
+/** scrypt record `salt:hash`, not a passphrase that happens to contain a colon. */
+export function isStoredSecret(value: string | undefined | null): boolean {
+  if (!value) return false;
+  const parts = value.split(":");
+  if (parts.length !== 2) return false;
+  const [salt, hash] = parts;
+  return /^[0-9a-f]{32}$/i.test(salt ?? "") && /^[0-9a-f]{64}$/i.test(hash ?? "");
+}
+
 export function hashPassword(password: string, salt?: string): string {
   const s = salt ?? randomBytes(16).toString("hex");
   const hash = scryptSync(password, s, 32).toString("hex");

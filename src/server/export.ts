@@ -18,6 +18,7 @@ import {
 } from "@/lib/resource-dimensions";
 import { EXCEL_RESOURCE_SCHEDULE_DEFAULTS } from "@/lib/resource-schedule-model";
 import { readAppData } from "@/server/db";
+import { isApprovalBanner } from "@/lib/estimate-noise";
 import { estimateKey, parseGrandBuffer } from "@/server/grand-smeta";
 import { stageDayList } from "@/lib/plan-from-gpr";
 
@@ -1165,6 +1166,74 @@ export async function buildPlanFactXlsx(id: string): Promise<Buffer> {
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
+export async function buildAnalyticalNotePdf(documentId: string): Promise<Buffer> {
+  const data = readAppData();
+  const doc = data.documents.find((item) => item.id === documentId);
+  if (!doc) throw new Error("Документ не найден");
+  const pdf = await PDFDocument.create();
+  pdf.registerFontkit(fontkit);
+  const font = await pdf.embedFont(fontBytes(), { subset: true });
+  const bold = await pdf.embedFont(fontBytes(true), { subset: true });
+  pdf.setTitle(`Аналитическая записка: ${doc.title}`);
+  pdf.setAuthor("истройка");
+  const pageSize: [number, number] = [595, 842];
+  const margin = 42;
+  const ink = rgb(0.07, 0.15, 0.22);
+  const muted = rgb(0.35, 0.42, 0.48);
+  let page = pdf.addPage(pageSize);
+  let y = 790;
+  const addPage = () => {
+    page = pdf.addPage(pageSize);
+    y = 790;
+  };
+  const draw = (text: string, size: number, isBold: boolean, color = ink) => {
+    const selected = isBold ? bold : font;
+    const maxWidth = pageSize[0] - margin * 2;
+    const words = text.split(/\s+/);
+    let line = "";
+    const lines: string[] = [];
+    for (const word of words) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (line && selected.widthOfTextAtSize(candidate, size) > maxWidth) {
+        lines.push(line);
+        line = word;
+      } else line = candidate;
+    }
+    if (line) lines.push(line);
+    for (const wrapped of lines.length ? lines : [""]) {
+      if (y < 56) addPage();
+      page.drawText(wrapped, { x: margin, y, size, font: selected, color });
+      y -= size + 4;
+    }
+  };
+  draw(doc.title || doc.fileName, 16, true);
+  y -= 4;
+  draw(`Источник: ${doc.fileName}`, 10, false, muted);
+  y -= 8;
+  draw("Текст записки", 12, true);
+  for (const paragraph of (doc.analyticalNote || "Записка пуста.").split(/\n+/)) {
+    draw(paragraph, 10, false);
+    y -= 4;
+  }
+  y -= 6;
+  draw("Привязка к источнику", 12, true);
+  if (!doc.citations.length) {
+    draw("В разборе нет цитат с координатами источника.", 10, false, muted);
+  }
+  doc.citations.forEach((citation, index) => {
+    const place = [
+      citation.sheet ? `лист ${citation.sheet}` : "",
+      citation.cell ? `ячейка ${citation.cell}` : "",
+      citation.paragraph != null ? `абзац ${citation.paragraph}` : "",
+      !citation.sheet && !citation.cell && citation.page ? `стр. ${citation.page}` : "",
+    ].filter(Boolean).join(", ");
+    draw(`${index + 1}. ${citation.sourceFile}${place ? ` (${place})` : ""}`, 10, true);
+    draw(citation.text, 10, false);
+    y -= 4;
+  });
+  return Buffer.from(await pdf.save());
+}
+
 export async function buildSmetaExportXlsx(calcId?: string): Promise<Buffer> {
   const data = readAppData();
   const calc = data.calculations.find((c) => c.id === (calcId ?? "c-1")) ?? data.calculations[0];
@@ -1241,16 +1310,40 @@ export async function parseDirectoryXlsx(
   return rows;
 }
 
+function sheetCellText(value: ExcelJS.CellValue): string {
+  if (value == null) return "";
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value).trim();
+  if (value instanceof Date) return "";
+  if (typeof value === "object" && "richText" in value && Array.isArray(value.richText)) {
+    return value.richText.map((part) => part.text ?? "").join("").trim();
+  }
+  if (typeof value === "object" && "result" in value) return sheetCellText(value.result as ExcelJS.CellValue);
+  if (typeof value === "object" && "text" in value && typeof value.text === "string") return value.text.trim();
+  return "";
+}
+
+function sheetCellNumber(value: ExcelJS.CellValue): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (value && typeof value === "object" && "result" in value) return sheetCellNumber(value.result as ExcelJS.CellValue);
+  const text = sheetCellText(value).replace(/\s/g, "").replace(",", ".");
+  if (!text) return null;
+  const parsed = Number(text);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 export async function parseSmetaXlsx(buf: Buffer): Promise<{ code: string; quantity: number; name?: string }[]> {
   try {
     const parsed = await parseGrandBuffer(buf);
     if (parsed) {
       const key = estimateKey(parsed.estimateNumber);
-      return parsed.positions.map((position) => ({
-        code: `${key} · ${position.code}`,
-        quantity: position.quantity,
-        name: position.name,
-      }));
+      return parsed.positions.flatMap((position) => {
+        if (isApprovalBanner(position.name, position.code)) return [];
+        return [{
+          code: key ? `${key} · ${position.code}` : position.code,
+          quantity: position.quantity,
+          name: position.name,
+        }];
+      });
     }
   } catch {
     // не форма ГРАНД-Сметы — ниже простой разбор колонок
@@ -1262,13 +1355,11 @@ export async function parseSmetaXlsx(buf: Buffer): Promise<{ code: string; quant
   const rows: { code: string; quantity: number; name?: string }[] = [];
   ws.eachRow((row, rowNumber) => {
     if (rowNumber === 1) return;
-    const code = String(row.getCell(1).value ?? "").trim();
-    const name = String(row.getCell(2).value ?? "").trim();
-    const qtyRaw = row.getCell(4).value ?? row.getCell(3).value;
-    const quantity = Number(qtyRaw);
-    if (code && Number.isFinite(quantity)) {
-      rows.push({ code, quantity, name });
-    }
+    const code = sheetCellText(row.getCell(1).value);
+    const name = sheetCellText(row.getCell(2).value);
+    if (isApprovalBanner(name, code) || isApprovalBanner(code)) return;
+    const quantity = sheetCellNumber(row.getCell(4).value) ?? sheetCellNumber(row.getCell(3).value);
+    if (code && quantity != null) rows.push({ code, quantity, name });
   });
   return rows;
 }

@@ -28,17 +28,16 @@ const TZ_ACCEPTANCE = [
 ] as const;
 
 describe("TZ acceptance criteria 1–11 (doctrine map)", () => {
-  it("instrukciya page lists all 11 acceptance criteria verbatim titles", () => {
+  it("instrukciya page is a how-to and does not publish demo passwords", () => {
     const src = fs.readFileSync(
       path.join(process.cwd(), "src/app/cabinet/instrukciya/page.tsx"),
       "utf8"
     );
-    expect(src).toMatch(/Критерии приёмки 1–11/);
-    for (const line of TZ_ACCEPTANCE) {
-      // Title in page is without trailing period
-      const title = line.replace(/\.$/, "");
+    expect(src).toMatch(/Как работать/);
+    for (const title of ["Вход и роли", "Лента закупок", "Документы и записка", "Обмен со сметным ПО", "Риски договора", "План и факт"]) {
       expect(src).toContain(title);
     }
+    expect(src).not.toMatch(/Super123|Demo123|TK-SUPER|пароль:/i);
   });
 
   it("1 — superadmin createUser + login", () => {
@@ -153,7 +152,7 @@ describe("TZ acceptance criteria 1–11 (doctrine map)", () => {
       path.join(process.cwd(), "src/app/cabinet/instrukciya/page.tsx"),
       "utf8"
     );
-    expect(src).toMatch(/acceptanceScenarios/);
+    expect(src).toMatch(/scenarios/);
     expect(TZ_ACCEPTANCE).toHaveLength(11);
   });
 });

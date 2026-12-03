@@ -111,9 +111,10 @@ import {
 } from "@/lib/calc-math";
 import { analyzeUpload, stampCitationSourceVersion } from "@/server/grand-smeta";
 import { parseContractRisks } from "@/server/contract-risk";
+import { smetaDiscrepancies } from "@/lib/smeta-match";
 import type { UploadAnalysis } from "@/server/grand-smeta";
 import { getDb, mutateAppData, readAppData, resetAppData } from "@/server/db";
-import { hashPassword } from "@/server/passwords";
+import { hashPassword, isStoredSecret } from "@/server/passwords";
 import { createSession, publicUser } from "@/server/auth";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -332,6 +333,10 @@ export function createUser(actorId: string, input: Omit<User, "id" | "createdAt"
     if (data.users.some((u) => u.email.toLowerCase() === input.email.toLowerCase())) {
       throw new Error("Пользователь с таким email уже существует");
     }
+    const rawPassword = input.password?.trim() ?? "";
+    if (rawPassword.length < 8) {
+      throw new Error("Укажите пароль не короче 8 символов");
+    }
     const id = `u-${Date.now()}`;
     const { secretKey: _sk, secretKeyHash: _sh, hasSecretKey: _hk, ...clean } = input;
     void _sk;
@@ -339,7 +344,7 @@ export function createUser(actorId: string, input: Omit<User, "id" | "createdAt"
     void _hk;
     data.users.push({
       ...clean,
-      password: hashPassword(input.password ?? "Demo123!"),
+      password: hashPassword(rawPassword),
       id,
       createdAt: new Date().toISOString(),
     });
@@ -362,9 +367,10 @@ export function updateUser(
   id: string,
   patch: Partial<User>
 ) {
-  return mutateAppData((data) => {
-    const actor = actorUser(data, actorId);
-    const target = data.users.find((u) => u.id === id);
+  let passwordChanged = false;
+  const data = mutateAppData((current) => {
+    const actor = actorUser(current, actorId);
+    const target = current.users.find((u) => u.id === id);
     if (!target) throw new Error("Пользователь не найден");
     assertCanManageTarget(actor, target);
     const nextPatch = { ...patch };
@@ -376,18 +382,23 @@ export function updateUser(
     delete nextPatch.orgId;
     delete nextPatch.createdAt;
     if (typeof nextPatch.password === "string" && nextPatch.password) {
-      nextPatch.password = nextPatch.password.includes(":")
+      passwordChanged = true;
+      nextPatch.password = isStoredSecret(nextPatch.password)
         ? nextPatch.password
         : hashPassword(nextPatch.password);
     } else {
       delete nextPatch.password;
     }
-    data.users = data.users.map((u) =>
+    current.users = current.users.map((u) =>
       u.id === id ? { ...u, ...nextPatch } : u
     );
-    audit(data, actorId, "update", "user", id, "Обновление пользователя");
-    return data;
+    audit(current, actorId, "update", "user", id, passwordChanged ? "Смена пароля" : "Обновление пользователя");
+    return current;
   });
+  if (passwordChanged) {
+    getDb().prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
+  }
+  return data;
 }
 
 export function setUserRole(
@@ -2176,14 +2187,7 @@ export function importSmetaExchange(
 ) {
   return mutateAppData((data) => {
     const actor = actorUser(data, actorId);
-    const discrepancies = mapped
-      .map((t) => {
-        const o = ours.find((x) => x.code === t.code);
-        if (!o) return { code: t.code, ours: 0, theirs: t.quantity };
-        if (o.quantity === t.quantity) return null;
-        return { code: t.code, ours: o.quantity, theirs: t.quantity };
-      })
-      .filter(Boolean) as { code: string; ours: number; theirs: number }[];
+    const discrepancies = smetaDiscrepancies(mapped, ours);
     const id = `sx-${Date.now()}`;
     data.smetaExchanges.unshift({
       id,

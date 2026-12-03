@@ -164,7 +164,7 @@ describe("upload AI stays off unless configured, and .gsfx stays one document", 
     expect(detectArchiveFormat("ЛС-02.gsfx", gsfx)).toBe("none");
     const direct = await analyzeUpload("ЛС-02.gsfx", "other", gsfx, { useLlm: false, heavyOcr: false });
     expect(direct.status).not.toBe("oshibka");
-    expect(direct.analyticalNote).toMatch(/одним файлом/i);
+    expect(direct.analyticalNote).toMatch(/файл не разобран, нужен экспорт в xlsx/i);
     expect(direct.analyticalNote).not.toMatch(/Ошибки извлечения|формат пока нельзя/i);
     expect(direct.highlights.every((item) => item.severity !== "critical")).toBe(true);
 
@@ -175,8 +175,8 @@ describe("upload AI stays off unless configured, and .gsfx stays one document", 
     expect(own.map((document) => document.fileName)).toEqual(["ЛС-02.gsfx"]);
     expect(own[0]?.status).not.toBe("oshibka");
     expect(own[0]?.extractionErrors ?? []).toEqual([]);
-    expect(own[0]?.category).toBe("estimate");
-    expect(own[0]?.analyticalNote ?? "").toMatch(/одним файлом/);
+    expect(own[0]?.category).toBe("other");
+    expect(own[0]?.analyticalNote ?? "").toMatch(/файл не разобран, нужен экспорт в xlsx/i);
     expect(own[0]?.analyticalNote ?? "").not.toMatch(/Ошибки извлечения|формат пока нельзя/);
 
     const wrapped = await zipBytes([
@@ -197,12 +197,26 @@ describe("upload AI stays off unless configured, and .gsfx stays one document", 
     const signature = docs.find((document) => document.fileName === "Data.sign")!;
     expect(container.status).not.toBe("oshibka");
     expect(container.extractionErrors ?? []).toEqual([]);
-    expect(container.analyticalNote ?? "").toMatch(/одним файлом/i);
+    expect(container.analyticalNote ?? "").toMatch(/файл не разобран, нужен экспорт в xlsx/i);
     expect(signature.status).not.toBe("oshibka");
     expect(signature.extractionErrors ?? []).toEqual([]);
     expect(signature.analyticalNote ?? "").not.toMatch(/формат пока нельзя|Ошибки извлечения/i);
     const parent = docs.find((document) => document.fileName === "комплект.zip")!;
     expect((parent.extractionErrors ?? []).join(" ")).not.toMatch(/Thumbs|Data\.sign|gsfx|формат пока нельзя/i);
+  });
+
+  it("does not treat a .gsfx named like an estimate as a parsed estimate", async () => {
+    const gsfx = await zipBytes([
+      { name: "Properties.txt", data: "Format=GrandSmeta" },
+      { name: "Data.xml", data: "<Document/>" },
+      { name: "Data.sign", data: "signed" },
+    ]);
+    const created = createManualProcurement("u-ruk", { title: "Смета контейнером", region: "Ямал" });
+    const response = await postFile(created.id, "Локальная смета.gsfx", gsfx, { category: "estimate" });
+    expect(response.status).toBe(200);
+    const document = readAppData().documents.find((item) => item.procurementId === created.id && item.fileName === "Локальная смета.gsfx");
+    expect(document?.category).toBe("other");
+    expect(document?.analyticalNote ?? "").toMatch(/файл не разобран, нужен экспорт в xlsx/i);
   });
 
   it("isolates a hung file so the rest of the queue finishes", async () => {

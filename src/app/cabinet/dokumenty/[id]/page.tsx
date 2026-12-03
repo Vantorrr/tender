@@ -12,7 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { downloadUrl } from "@/lib/api";
-import { downloadTextFile, formatDateTime } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import { presentAnalyticalNote } from "@/lib/analytical-note";
 import { calcMemoState } from "@/lib/wave23";
 import { readableCitations } from "@/lib/citation-display";
@@ -193,36 +193,17 @@ export default function DocumentDetailPage() {
               Полный анализ ИИ
             </Button>
             <Button
-              onClick={() => {
-                const content = [
-                  `Аналитическая записка: ${doc.title}`,
-                  "",
-                  note.text,
-                  "",
-                  "Цитаты:",
-                  ...doc.citations.map((c) => {
-                    const loc = [
-                      c.sheet ? `лист ${c.sheet}` : null,
-                      c.cell ? `яч. ${c.cell}` : null,
-                      c.paragraph != null ? `абз. ${c.paragraph}` : null,
-                      !c.sheet && !c.cell ? `с.${c.page}` : null,
-                      c.sourceVersion ?? null,
-                      c.confidence ?? null,
-                    ]
-                      .filter(Boolean)
-                      .join(", ");
-                    return `- [${c.sourceFile}${loc ? `; ${loc}` : ""}] ${c.text}`;
-                  }),
-                ].join("\n");
-                downloadTextFile(
-                  `zapiska-${doc.id}.txt`,
-                  content,
-                  "text/plain;charset=utf-8"
-                );
-                toast.success("Записка экспортирована");
+              data-testid="export-note-pdf"
+              onClick={async () => {
+                try {
+                  await downloadUrl(`/api/export?kind=note-pdf&id=${doc.id}`);
+                  toast.success("Записка скачана в PDF");
+                } catch (error) {
+                  toast.error(error instanceof Error ? error.message : "Не удалось выгрузить записку");
+                }
               }}
             >
-              Экспорт записки
+              Экспорт записки PDF
             </Button>
           </>
         }

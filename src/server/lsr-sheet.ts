@@ -1,5 +1,5 @@
 import type ExcelJS from "exceljs";
-import { isEstimateNoiseRow, isNumericUnit } from "@/lib/estimate-noise";
+import { isApprovalBanner, isEstimateNoiseRow, isNumericUnit } from "@/lib/estimate-noise";
 
 export type LsrPosition = {
   code: string;
@@ -393,7 +393,7 @@ function parseForm4Worksheet(ws: ExcelJS.Worksheet): Form4Sheet | null {
     const index = ownText(ws, row, columns.index);
     if (!isItemIndex(index)) continue;
     const head = ownText(ws, row, columns.text);
-    if (!head || isEstimateNoiseRow(head) || isHourLabel(head)) continue;
+    if (!head || isEstimateNoiseRow(head) || isHourLabel(head) || isApprovalBanner(head)) continue;
     const taken = readPosition(ws, row, columns, last, altQuantity, index);
     if (!taken) continue;
     pushPosition({ ...taken, ...(sectionName ? { sectionName } : {}) });

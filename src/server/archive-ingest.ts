@@ -100,13 +100,13 @@ function sidecarAnalysis(fileName: string): UploadAnalysis {
 }
 
 function inferCategory(raw: string | null, fileName: string): DocumentCategory {
+  if (/\.gsfx$/i.test(fileName)) return "other";
   if (raw === "estimate" || raw === "contract" || raw === "tz" || raw === "archive" || raw === "other" || raw === "general") {
     return raw;
   }
   if (/smeta|смет/i.test(fileName)) return "estimate";
   if (/dogovor|договор|контракт/i.test(fileName)) return "contract";
   if (/tz|тз|извещ|техническ.{0,12}задан/i.test(fileName)) return "tz";
-  if (/\.gsfx$/i.test(fileName)) return "estimate";
   if (isNestedArchiveName(fileName)) return "archive";
   return "general";
 }

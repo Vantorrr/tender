@@ -30,10 +30,13 @@ export async function POST(req: Request) {
     if (!body.name || !body.email || !body.role) {
       return json({ error: "Укажите имя, email и роль" }, 400);
     }
+    if (!body.password || body.password.trim().length < 8) {
+      return json({ error: "Укажите пароль не короче 8 символов" }, 400);
+    }
     createUser(user.id, {
       name: body.name,
       email: body.email,
-      password: body.password ?? "Demo123!",
+      password: body.password.trim(),
       role: body.role,
       orgId: user.orgId,
       blocked: false,
