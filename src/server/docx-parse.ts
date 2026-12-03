@@ -320,7 +320,8 @@ function cite(
 }
 
 const CONDITION_TOPICS: Array<{ pattern: RegExp }> = [
-  { pattern: /срок\p{L}*\s+(?:выполнен|работ|действ)|срок\p{L}{0,8}\s+(?:договор|составл)/iu },
+  { pattern: /срок\p{L}*\s+(?:выполнен|работ)/iu },
+  { pattern: /срок\p{L}*\s+действ|срок\p{L}{0,8}\s+(?:договор|составл)/iu },
   { pattern: /срок\p{L}{0,6}\s+оплат|порядок\s+(?:оплат|расчет)|оплат\p{L}{0,8}\s+в\s+течение/iu },
   { pattern: /цен[аы]\s+договор|договорн\p{L}*\s+цен|стоимость\s+(?:работ|договор)/iu },
   { pattern: /аванс/iu },
@@ -331,10 +332,19 @@ const CONDITION_TOPICS: Array<{ pattern: RegExp }> = [
   { pattern: /подсудност|арбитражн\p{L}*\s+суд/iu },
 ];
 
+function abbreviationPeriod(prefix: string): boolean {
+  return /(?:^|\s)(?:[а-яёa-z]{1,3}|раб|мес|руб|тыс|шт|чел|кв)\.$/iu.test(prefix.slice(-12));
+}
+
 function firstConditionSentence(text: string): string {
   const clean = text.replace(/\s+/gu, " ").trim();
-  const at = clean.search(/[.!?](?=\s|$)/u);
-  if (at >= 12 && at <= 220) return clean.slice(0, at + 1);
+  for (const match of clean.matchAll(/[.!?](?=\s|$)/gu)) {
+    const at = match.index ?? -1;
+    if (at < 12) continue;
+    if (match[0] === "." && abbreviationPeriod(clean.slice(0, at + 1))) continue;
+    if (at <= 220) return clean.slice(0, at + 1);
+    break;
+  }
   return clipQuote(clean, 180);
 }
 

@@ -1,6 +1,6 @@
 import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
-import { analysisFromDocx, parseDocxBuffer, parseDocxNumberedParagraphs } from "@/server/docx-parse";
+import { analysisFromDocx, contractConditionLines, parseDocxBuffer, parseDocxNumberedParagraphs } from "@/server/docx-parse";
 import { formatRiskClauseLabel } from "@/lib/contract-remarks";
 import {
   assembleContractClauses,
@@ -359,6 +359,14 @@ describe("contract clauses from the source document", () => {
     ]);
     expect(review.remarks.some((remark) => /окружающ/.test(remark.sourceExcerpt))).toBe(false);
     expect(review.remarks.some((remark) => /пеню/.test(remark.sourceExcerpt))).toBe(true);
+    const payment = parseContractParagraphs([
+      { text: "Оплата производится в течение 15 рабочих дней за поставленные материально-технические ресурсы.", clause: "6.2" },
+    ]);
+    expect(payment.remarks.some((remark) => remark.text.startsWith("Срок и порядок оплаты"))).toBe(true);
+    expect(contractConditionLines([
+      { index: 1, text: "Срок действия договора — 24 мес. с даты подписания.", clause: "2.1", ilvl: 1, section: "СРОКИ", toc: false, comment: false },
+      { index: 2, text: "Срок выполнения работ составляет 12 мес. с даты начала и до полного окончания.", clause: "3.1", ilvl: 1, section: "СРОКИ", toc: false, comment: false },
+    ]).map((item) => item.line).join("\n")).toMatch(/п\. 3\.1:.*окончания/);
     const label = formatRiskClauseLabel(["4.1", "4.2", "10.1", "11.3.1", "14.8", "24.16"].map((number) => `${number} · РАЗДЕЛ`).join("; "));
     expect(label).toBe("4.1, 4.2, 10.1, 11.3.1 и ещё 2");
     expect(label.split(" и ещё ")[0].match(/\d+(?:\.\d+)*/g)?.length).toBe(4);
