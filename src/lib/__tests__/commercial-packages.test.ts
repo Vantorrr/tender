@@ -292,12 +292,10 @@ describe("commercial package duration", () => {
       lookups: [],
       gesnHoursHint: 40,
     });
-    expect(drilling.durationBasis).toBe("output_shift");
-    expect(drilling.durationDays).toBe(Math.ceil(2648.0544 / (2 * 22)));
-    expect(drilling.durationDays ?? 0).toBeGreaterThanOrEqual(1);
-    expect(drilling.benchmarkSource).toMatch(/Нормативные часы сметы/);
-    expect(drilling.note).toMatch(/не делится/);
-    expect(drilling.benchmarkCrew.some((line) => line.role === "Экскаватор")).toBe(true);
+    expect(drilling.durationDays).toBeNull();
+    expect(drilling.note).toMatch(/установок/);
+    expect(drilling.note).toMatch(/парк задаёт ПТО/);
+    expect(drilling.note).toMatch(/не входит/);
     const overridden = planCommercialStage({
       workName: "Бурение скважин диаметром 450 мм",
       unit: "м",
@@ -423,10 +421,10 @@ describe("commercial package duration", () => {
     });
     const bore = stages.find((stage) => stage.name.includes("Бурение"))!;
     const idle = stages.find((stage) => stage.name === "Погрузка")!;
-    expect(bore.durationDays).toBe(Math.ceil(2648.0544 / (2 * 22)));
-    expect(bore.crewSize).toBe(2);
+    expect(bore.durationDays).toBeUndefined();
+    expect(bore.durationNote).toMatch(/установок/);
+    expect(bore.durationNote).toMatch(/не входит/);
     expect(bore.start).toBe("2026-12-01");
-    expect(bore.end > bore.start).toBe(true);
     expect(bore.end).not.toBe(deadline.end);
     expect(idle.durationBasis).toBe("unconfirmed");
     expect(idle.durationDays).toBeUndefined();
@@ -774,7 +772,6 @@ describe("commercial package duration", () => {
     expect(stage("Монтаж полиэтиленового трубопровода").benchmarkCrew.find((line) => line.role === "Монтажники")?.count).toBe(10);
     expect(stage("Сварка стыков металлоконструкций").benchmarkCrew.find((line) => line.role === "Сварщики")?.count).toBe(2);
     expect(stage("Демонтаж металлических конструкций").benchmarkCrew.find((line) => line.role === "Демонтажники")?.count).toBe(4);
-    expect(stage("Бурение скважин диаметром 450 мм").benchmarkCrew.find((line) => line.role === "Экскаватор")?.count).toBe(1);
     const bore = planCommercialStage({
       workName: "Бурение скважин диаметром 450 мм",
       unit: "м",
@@ -785,7 +782,9 @@ describe("commercial package duration", () => {
       lookups: [],
       gesnHoursHint: null,
     });
-    expect(bore.durationDays).toBe(Math.ceil(2648.0544 / (2 * 11 * 2)));
+    expect(bore.durationDays).toBeNull();
+    expect(bore.note).toMatch(/Для срока 30\/60\/90 сут\. нужно/);
+    expect(bore.note).toMatch(/установок/);
     const normOnly = (workName: string) => planCommercialStage({
       workName,
       unit: "м3",

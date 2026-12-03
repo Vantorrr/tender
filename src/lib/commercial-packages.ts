@@ -10,6 +10,7 @@
  */
 import { foldNormSearch } from "@/lib/client-norms";
 import { directoryCrew } from "@/lib/crew-benchmarks";
+import { collectionCrewKey, isDrillingCipher } from "@/lib/fsnb-collections";
 
 export const GPR_DURATION_FROM_OUTPUT =
   "Длительность этапов посчитана из выработки за смену 11 часов, числа смен и числа механизмов. Срок ТЗ не делится поровну по строкам сметы.";
@@ -68,9 +69,12 @@ export function machinesForTargetDays(hours: number, shiftHours: number, shiftsP
   return Math.ceil(machineShifts / (days * shiftsPerDay));
 }
 
-export function assumedMachineEstimate(hours: number, shiftHours: number, shifts: number): string {
+export function assumedMachineEstimate(hours: number, shiftHours: number, shifts: number, noun: "машин" | "установок" = "машин"): string {
   const counts = MACHINE_FLEET_TARGET_DAYS.map((days) => machinesForTargetDays(hours, shiftHours, shifts, days));
-  return `Для срока ${MACHINE_FLEET_TARGET_DAYS.join("/")} сут. нужно ${counts.join("/")} машин. Допущение, парк задаёт ПТО. Графа ЭМ суммирует все машины позиции (экскаваторы, самосвалы, краны и т.д.), не только ведущую: срок по сумме маш.-ч — оценка без источника. Срок не посчитан и в итог графика не входит.`;
+  const source = noun === "установок"
+    ? "Число буровых установок в смете не задано."
+    : "Графа ЭМ суммирует все машины позиции (экскаваторы, самосвалы, краны и т.д.), не только ведущую: срок по сумме маш.-ч — оценка без источника.";
+  return `Для срока ${MACHINE_FLEET_TARGET_DAYS.join("/")} сут. нужно ${counts.join("/")} ${noun}. Допущение, парк задаёт ПТО. ${source} Срок не посчитан и в итог графика не входит.`;
 }
 
 /** Stages whose trade was not recognized. Their hours stay out of the GPR total. */
@@ -295,30 +299,31 @@ function heuristicDaily(name: string, unit: string | null): { perDay: number; no
   return rules.find((rule) => rule.test.test(text)) ?? null;
 }
 
-function hasFer(code: string, chapter: string, machine = false): boolean {
-  const mark = foldNormSearch(code).replace(/\s+/g, "");
-  const head = machine ? "(?:ферм|фером|фириерм)" : "(?:фер|фириер)";
-  if (!new RegExp(`${head}${chapter}(?!\\d)`).test(mark)) return false;
-  return machine || !/(?:ферм|фером|фириерм)/.test(mark);
-}
-
 function directoryCrewForCustomerHours(name: string, code = ""): BenchmarkCrewLine[] {
   const text = foldNormSearch(`${code} ${name}`);
-  if (/изоляц/.test(text) || hasFer(code, "26") || hasFer(code, "12")) return directoryCrew("insulation");
+  const cipherCrew = collectionCrewKey(code);
+  if (isDrillingWork(name, code)) return [];
+  if (/изоляц/.test(text) || cipherCrew === "insulation") return directoryCrew("insulation");
   if (/трубопровод|монтаж труб|демонтаж труб|укладк\p{L}*\s+труб/u.test(text) || matchSiteWorkKind(name) === "pipe") return directoryCrew("pipe");
-  if (/заземл|кабел|электромонтаж/.test(text) || hasFer(code, "08", true)) return directoryCrew("cable");
+  if (/заземл|кабел|электромонтаж/.test(text) || cipherCrew === "cable") return directoryCrew("cable");
   if (/сварк/.test(text) && !/труб/.test(text)) return directoryCrew("welding");
-  if (/благоустр|озелен|газон/.test(text) || hasFer(code, "47")) return directoryCrew("landscape");
-  if (/отделк|штукатур|маляр|облицов/.test(text) || hasFer(code, "15")) return directoryCrew("finishing");
-  if (/демонтаж/.test(text) || hasFer(code, "46")) return directoryCrew("demolition");
+  if (/благоустр|озелен|газон/.test(text) || cipherCrew === "landscape") return directoryCrew("landscape");
+  if (/отделк|штукатур|маляр|облицов/.test(text) || cipherCrew === "finishing") return directoryCrew("finishing");
+  if (/демонтаж/.test(text) || cipherCrew === "demolition") return directoryCrew("demolition");
   const type = workTypeHint(name);
-  if (type === "earth" || type === "backfill" || hasFer(code, "01")) return directoryCrew("earth");
-  if (type === "drilling") return directoryCrew("drilling");
-  if (type === "concrete" || type === "rebar" || type === "formwork" || hasFer(code, "06")) return directoryCrew("concrete");
+  if (type === "earth" || type === "backfill" || cipherCrew === "earth") return directoryCrew("earth");
+  if (type === "concrete" || type === "rebar" || type === "formwork" || cipherCrew === "concrete" || cipherCrew === "painting") {
+    return directoryCrew(cipherCrew === "painting" ? "painting" : "concrete");
+  }
   if (type === "install") return directoryCrew("install");
   if (/фундамент/.test(text)) return directoryCrew("foundation");
   if (type === "piles" && /щебен|пес(?:ок|к)|геомат|основан/.test(text)) return directoryCrew("earth");
+  if (cipherCrew) return directoryCrew(cipherCrew);
   return enirCrewMatch(name)?.crew ?? [];
+}
+
+function isDrillingWork(name: string, code = ""): boolean {
+  return workTypeHint(name) === "drilling" || isDrillingCipher(code);
 }
 
 const ENIR_LINK_NOTE = "ЕНиР даёт состав звена, не всей бригады, поэтому срок консервативный. Допущение, подтвердить ПТО.";
@@ -518,12 +523,17 @@ function planFromCustomerGraph(input: {
   gesnHoursHint: number | null;
   unitNote: string | null;
   crewNote?: string | null;
+  /** Drilling: the estimate does not state how many rigs. Do not assume one. */
+  forceUnparked?: boolean;
+  fleetNoun?: "машин" | "установок";
 }): CommercialStagePlan {
   const crew = input.crewSize != null && input.crewSize > 0 ? input.crewSize : laborCrewSize(input.crewLines);
-  const mechanized = !(input.labor > 0) && (input.machine > 0 || input.operator > 0);
-  const hours = input.labor > 0 ? input.labor : input.machine > 0 ? input.machine : input.operator;
+  const mechanized = Boolean(input.forceUnparked) || (!(input.labor > 0) && (input.machine > 0 || input.operator > 0));
+  const hours = input.forceUnparked
+    ? input.machine
+    : input.labor > 0 ? input.labor : input.machine > 0 ? input.machine : input.operator;
   const statedMachines = input.machineCount != null && input.machineCount > 0 ? input.machineCount : null;
-  const shortFleet = mechanized && hours > 0 && hours / input.shiftHours <= ASSUMED_MACHINE_FLEET_MAX_SHIFTS;
+  const shortFleet = mechanized && !input.forceUnparked && hours > 0 && hours / input.shiftHours <= ASSUMED_MACHINE_FLEET_MAX_SHIFTS;
   const heads = mechanized ? (statedMachines ?? (shortFleet ? 1 : null)) : crew;
   const quoted = hours > 0 && heads ? crewDurationQuote(hours, heads, input.shiftHours, input.shifts, mechanized ? "маш.-ч" : "чел.-ч") : null;
   const durationDays = quoted?.days ?? null;
@@ -531,7 +541,7 @@ function planFromCustomerGraph(input: {
     quoted?.note ?? "",
     input.labor > 0 && (input.operator > 0 || input.machine > 0) ? "ЗТм к чел.-ч не прибавлены." : "",
     mechanized && statedMachines == null && durationDays != null ? "Число машин 1, допущение, подтвердить ПТО." : "",
-    mechanized && durationDays == null && hours > 0 ? assumedMachineEstimate(hours, input.shiftHours, input.shifts) : "",
+    mechanized && durationDays == null && hours > 0 ? assumedMachineEstimate(hours, input.shiftHours, input.shifts, input.fleetNoun ?? "машин") : "",
     !mechanized && hours > 0 && !heads ? "Нужна бригада: вид работ не распознан, численность не задана. Срок не посчитан и в итог графика не входит." : "",
     !input.crewSize && !mechanized && heads ? (input.crewNote ?? "Типовая бригада, допущение, подтвердить ПТО.") : "",
     input.unitNote ?? "",
@@ -595,6 +605,23 @@ export function planCommercialStage(input: {
   const hoursPerShift = Number.isFinite(input.hoursPerShift) && (input.hoursPerShift ?? 0) > 0 ? input.hoursPerShift! : 11;
   const kind = matchSiteWorkKind(input.workName);
   const sitePreview = kind ? sitePlan(kind, input.workName, input.unit, input.volume, input.gesnHoursHint) : null;
+  const drillHours = (input.customerHours?.labor ?? 0) + (input.customerHours?.machine ?? 0) + (input.customerHours?.operator ?? 0) || (input.normHours ?? 0);
+  if (isDrillingWork(input.workName, input.workCode ?? "") && drillHours > 0 && !(input.crewSize != null && input.crewSize > 0)) {
+    return planFromCustomerGraph({
+      labor: 0,
+      machine: drillHours,
+      operator: 0,
+      crewLines: [],
+      crewSize: null,
+      machineCount: null,
+      shiftHours: hoursPerShift,
+      shifts,
+      gesnHoursHint: input.gesnHoursHint,
+      unitNote: null,
+      forceUnparked: true,
+      fleetNoun: "установок",
+    });
+  }
   const enir = enirCrewMatch(input.workName);
   const hoursCrew = sitePreview?.benchmarkCrew?.length
     ? sitePreview.benchmarkCrew

@@ -10,8 +10,6 @@ import {
 } from "@/server/repo";
 import "./setup";
 
-const DRILLING_HOURS = 2648.0544;
-
 describe("p-tpkp GPR duration from estimate hours", () => {
   beforeEach(() => {
     closeDb();
@@ -38,11 +36,10 @@ describe("p-tpkp GPR duration from estimate hours", () => {
 
     const drilling = stages.filter((stage) => /бурение скважин/iu.test(`${stage.sectionName ?? ""} ${stage.name}`));
     expect(drilling.length).toBeGreaterThanOrEqual(4);
-    expect(drilling.every((stage) => (stage.durationDays ?? 0) >= 1)).toBe(true);
-    expect(drilling.some((stage) => stage.start < stage.end)).toBe(true);
+    expect(drilling.every((stage) => stage.durationNote?.includes("установок"))).toBe(true);
+    expect(drilling.every((stage) => !((stage.durationDays ?? 0) > 0))).toBe(true);
     const firstBore = drilling.find((stage) => /450 мм/.test(stage.name) && /п-12р/iu.test(stage.sectionName ?? ""));
-    expect(firstBore?.crewSize).toBeGreaterThan(0);
-    expect(firstBore?.durationDays).toBe(Math.ceil(DRILLING_HOURS / ((firstBore?.crewSize ?? 1) * 11 * 2)));
+    expect(firstBore?.durationNote).toMatch(/парк задаёт ПТО/);
     expect(firstBore?.benchmarkSource).toMatch(/Нормативные часы сметы/);
     expect(firstBore?.durationShifts).toBe(2);
 
@@ -92,7 +89,7 @@ describe("p-tpkp GPR duration from estimate hours", () => {
     expect(rebuilt.stages).toHaveLength(36);
     expect(restored.length).toBe(withDuration.length);
     expect(restored.length).toBeGreaterThan(0);
-    expect(rebuilt.stages.some((stage) => /бурение скважин/iu.test(stage.name) && stage.start < stage.end)).toBe(true);
+    expect(rebuilt.stages.some((stage) => /бурение скважин/iu.test(stage.name) && (stage.durationNote ?? "").includes("установок"))).toBe(true);
     expect(rebuilt.calendar).toMatchObject({ weekendDays: [], hoursPerShift: 11, shiftsPerDay: 2 });
   });
 
@@ -207,7 +204,7 @@ describe("p-tpkp GPR duration from estimate hours", () => {
     expect(generatedAfter.stages[0]?.crewSize).toBe(generatedCrew);
     expect(generatedAfter.stages[0]?.crewSizeManual).toBeFalsy();
     expect(generatedAfter.stages[0]?.outputManual).toBeFalsy();
-    expect(generatedAfter.stages[0]?.durationDays).toBeCloseTo(generatedDays ?? 0, 2);
+    expect(generatedAfter.stages[0]?.durationDays ?? null).toBe(generatedDays ?? null);
     expect(next.stages[0]?.resources?.some((resource) => resource.rate === 77)).toBe(true);
     expect(after.calculations.find((item) => item.id === draft.id)?.costSummary).toEqual(costBefore);
     expect(Number(next.stages[next.stages.length - 1]?.end.slice(0, 4))).toBeLessThan(2030);

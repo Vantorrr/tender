@@ -248,11 +248,7 @@ export function estimateKey(estimateNumber: string) {
   return (matched?.[1] ?? estimateNumber).replace(/\s+/g, "");
 }
 
-export async function parseGrandBuffer(buf: Buffer): Promise<GrandParse | null> {
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buf as unknown as ExcelJS.Buffer);
-  const ws = wb.worksheets[0];
-  if (!ws) return null;
+function parseGrandWorksheet(ws: ExcelJS.Worksheet): GrandParse | null {
 
   const sheetName = ws.name || "Sheet1";
   const parsed: GrandParse = {
@@ -310,6 +306,7 @@ export async function parseGrandBuffer(buf: Buffer): Promise<GrandParse | null> 
   };
 
   let lastPosition: GrandPosition | null = null;
+  let lastWork: GrandPosition | null = null;
   let currentSectionName = "";
   let currentWorkName = "";
 
@@ -485,13 +482,29 @@ export async function parseGrandBuffer(buf: Buffer): Promise<GrandParse | null> 
       mark("firstPositionQty", rowNumber, quantity === asNumber(row.getCell(9).value) ? 9 : 7);
     }
     parsed.positions.push(lastPosition);
+    if (lastPosition.isWorkItem) lastWork = lastPosition;
+    else if (lastWork && /^зтм$/iu.test(name.trim())) lastWork.operatorHours = (lastWork.operatorHours ?? 0) + Math.abs(quantity);
+    else if (lastWork && /^зт$/iu.test(name.trim())) lastWork.laborHours = (lastWork.laborHours ?? 0) + Math.abs(quantity);
   });
   for (const [row, value] of [...negativeByRow.entries()].slice(0, 8)) {
     parsed.factCells.push({ kind: "negative", cell: a1(row, value.col), text: value.text });
   }
 
-  if (!parsed.product.includes("ГРАНД-Смета") && !parsed.estimateNumber) return null;
+  if (!parsed.product.includes("ГРАНД-Смета") && !parsed.estimateNumber && !parsed.positions.length) return null;
   return parsed;
+}
+
+/** The title page is often first. The estimate may be any later sheet. */
+export async function parseGrandBuffer(buf: Buffer): Promise<GrandParse | null> {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf as unknown as ExcelJS.Buffer);
+  let best: GrandParse | null = null;
+  for (const ws of wb.worksheets) {
+    const parsed = parseGrandWorksheet(ws);
+    if (!parsed) continue;
+    if (!best || parsed.positions.length > best.positions.length) best = parsed;
+  }
+  return best;
 }
 
 function statusFrom(highlights: Highlight[]): CardStatus {
