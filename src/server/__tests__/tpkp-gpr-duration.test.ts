@@ -160,6 +160,30 @@ describe("p-tpkp GPR duration from estimate hours", () => {
     expect(next.scheduleLogic).toBe("sections-fs-crew");
     expect(next.stages[0]?.crewSize).toBe(6);
     expect(next.stages[0]?.dailyOutput).toBe(50);
+    expect(next.stages[0]?.durationDays).toBeCloseTo(220 / (6 * 11 * 2), 2);
+
+    const earth = createManualProcurement("u-ruk", { title: "Выработка не делится на бригаду", region: "Ямал" });
+    sendProcurementToCalculation("u-ruk", earth.id);
+    const earthDraft = readAppData().calculations.find((item) => item.procurementId === earth.id && item.kind === "resource_draft")!;
+    updateCalculation("u-ruk", earthDraft.id, {
+      positions: [
+        { id: "e", code: "ФЕР-2", name: "Разработка грунта траншеи", unit: "м3", quantity: 1800, rate: 0, isWorkItem: true, sourceSectionName: "Земля", sourceWorkName: "Разработка грунта траншеи" },
+      ],
+    });
+    createProcurementSchedule("u-ruk", earth.id);
+    const earthSchedule = readAppData().schedules.find((item) => item.procurementId === earth.id)!;
+    expect(earthSchedule.stages[0]?.durationDays).toBe(10);
+    mutateAppData((data) => {
+      const stored = data.schedules.find((item) => item.id === earthSchedule.id)!;
+      delete stored.scheduleLogic;
+      stored.stages[0] = { ...stored.stages[0]!, crewSize: 9, dailyOutput: 90 };
+      return data;
+    });
+    recalculateGprSchedule("u-ruk", earthSchedule.id);
+    const earthAfter = readAppData().schedules.find((item) => item.id === earthSchedule.id)!;
+    expect(earthAfter.stages[0]?.crewSize).toBe(9);
+    expect(earthAfter.stages[0]?.dailyOutput).toBe(90);
+    expect(earthAfter.stages[0]?.durationDays).toBe(20);
     expect(next.stages[0]?.resources?.some((resource) => resource.rate === 77)).toBe(true);
     expect(after.calculations.find((item) => item.id === draft.id)?.costSummary).toEqual(costBefore);
     expect(Number(next.stages[next.stages.length - 1]?.end.slice(0, 4))).toBeLessThan(2030);

@@ -3239,24 +3239,31 @@ function mergeGprManualEdits(fresh: GprStage[], previous: GprStage[]): GprStage[
         return old && old.rate != null ? { ...resource, rate: old.rate } : resource;
       });
     }
-    if (prev.crewSizeManual && prev.crewSize && prev.crewSize > 0) {
+    const typedCrew = Boolean(prev.crewSizeManual) || (prev.crewSize ?? 0) > 0;
+    if (typedCrew && (prev.crewSize ?? 0) > 0) {
       next.crewSize = prev.crewSize;
       next.crewSizeManual = true;
+      const normHours = (next.benchmarkSource ?? "").startsWith("Нормативные часы");
       const hours = next.formulaVolume ?? 0;
       const shiftHours = next.outputPerShift11h ?? 0;
       const shifts = next.durationShifts ?? 0;
-      if (hours > 0 && shiftHours > 0 && shifts > 0) {
-        const raw = hours / (prev.crewSize * shiftHours * shifts);
+      if (normHours && hours > 0 && shiftHours > 0 && shifts > 0) {
+        const raw = hours / ((prev.crewSize ?? 0) * shiftHours * shifts);
         next.durationDays = raw < 1 ? 1 : raw;
         next.mechanismCount = prev.crewSize;
         next.durationBasis = "output_shift";
       }
     }
-    if (prev.outputManual && prev.dailyOutput && prev.dailyOutput > 0 && (next.formulaVolume ?? 0) > 0) {
+    const estimateOutput = (prev.benchmarkSource ?? "").startsWith("Оценка без источника") || prev.durationBasis === "site_daily";
+    const typedOutput = Boolean(prev.outputManual) || (estimateOutput && (prev.dailyOutput ?? 0) > 0);
+    if (typedOutput && (prev.dailyOutput ?? 0) > 0) {
       next.dailyOutput = prev.dailyOutput;
       next.outputManual = true;
-      next.durationDays = (next.formulaVolume ?? 0) / prev.dailyOutput;
-      if (prev.benchmarkSource) next.benchmarkSource = prev.benchmarkSource;
+      const freshEstimate = (next.benchmarkSource ?? "").startsWith("Оценка без источника") || next.durationBasis === "site_daily";
+      if (freshEstimate && (next.formulaVolume ?? 0) > 0) {
+        next.durationDays = (next.formulaVolume ?? 0) / (prev.dailyOutput ?? 1);
+        if (prev.benchmarkSource?.startsWith("Оценка без источника")) next.benchmarkSource = prev.benchmarkSource;
+      }
     }
     return next;
   });
