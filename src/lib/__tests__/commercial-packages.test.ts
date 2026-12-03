@@ -785,6 +785,22 @@ describe("commercial package duration", () => {
       gesnHoursHint: null,
     });
     expect(bore.durationDays).toBe(Math.ceil(2648.0544 / (2 * 11 * 2)));
+    const normOnly = (workName: string) => planCommercialStage({
+      workName,
+      unit: "м3",
+      volume: 10,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      normHours: 66,
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(normOnly("Бетонирование монолитной плиты").note).toMatch(/Нужна бригада/);
+    expect(normOnly("Устройство монолитного фундамента").note).toMatch(/Нужна бригада/);
+    expect(normOnly("Сварка стыков металлоконструкций").note).toMatch(/Нужна бригада/);
+    expect(normOnly("Демонтаж металлических конструкций").note).toMatch(/Нужна бригада/);
+    expect(normOnly("Конструкция сварная").durationDays).toBe(Math.ceil(66 / (4 * 11 * 2)));
+    expect(normOnly("Конструкция сварная").note).toMatch(/Е5-1-6/);
   });
 });
 

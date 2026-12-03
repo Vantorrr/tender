@@ -654,14 +654,15 @@ export function planCommercialStage(input: {
       note: null,
     };
   }
+  const enirWins = Boolean(enir && crewNote);
   const fromHours = planFromNormHours({
     hours: input.normHours,
     hoursPerShift,
     shifts,
     gesnHoursHint: input.gesnHoursHint,
-    crew: site?.benchmarkCrew?.length ? site.benchmarkCrew : (enir?.crew ?? []),
+    crew: site?.benchmarkCrew?.length ? site.benchmarkCrew : (enirWins ? enir!.crew : []),
     crewSize: input.crewSize,
-    crewNote: site?.benchmarkCrew?.length ? null : enir?.note ?? null,
+    crewNote: enirWins ? crewNote : null,
   });
   if (fromHours) return fromHours;
   const heuristic = planFromWorkHeuristic({
