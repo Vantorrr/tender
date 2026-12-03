@@ -51,7 +51,8 @@ async function form4Buffer(): Promise<Buffer> {
   ]);
   put(ws, 31, [
     [2, "Разработка грунта вручную в траншеях"],
-    [3, "100 м3 грунта"],
+    [3, "10 м"],
+    [12, 7_580_000],
     [15, 20],
   ]);
   put(ws, 32, [[2, "ФирЕР-2004 пр.3 п.4. Производство строительных работ"]]);
@@ -112,15 +113,17 @@ async function form4Buffer(): Promise<Buffer> {
   ]);
   put(ws, 56, [[2, "Монтаж трубопровода"], [3, "компл"]]);
   const current = 146358 + 20000 - 2500 + 1000 + 18877 + 800 + 500 + 900;
-  put(ws, 58, [[2, "Итого прямые затраты по смете в текущих ценах"], [12, current]]);
-  put(ws, 59, [[2, "Накладные расходы"], [12, 10000]]);
-  put(ws, 60, [[2, "Сметная прибыль"], [12, 5000]]);
-  put(ws, 61, [[2, "ВЗиС"], [12, 20000]]);
-  put(ws, 62, [[2, "Зимнее удорожание"], [12, 8000]]);
-  put(ws, 63, [[2, "Снегоборьба"], [12, 2000]]);
-  put(ws, 64, [[2, "Автомобильные дороги"], [12, 3000]]);
-  put(ws, 65, [[2, "Северная надбавка"], [12, 2000]]);
-  put(ws, 66, [[2, "ВСЕГО по смете"], [7, 19399539], [12, current + 10000 + 5000 + 35000]]);
+  put(ws, 57, [[2, "Накладные расходы 111% ФОТ (от 146 358)"], [12, 999_999]]);
+  put(ws, 58, [[2, "Итого"], [12, current + 15000]]);
+  put(ws, 59, [[2, "В том числе:"]]);
+  put(ws, 60, [[2, "Накладные расходы"], [12, 10000]]);
+  put(ws, 61, [[2, "Сметная прибыль"], [12, 5000]]);
+  put(ws, 62, [[2, "ВЗиС"], [12, 20000]]);
+  put(ws, 63, [[2, "Зимнее удорожание"], [12, 8000]]);
+  put(ws, 64, [[2, "Снегоборьба"], [12, 2000]]);
+  put(ws, 65, [[2, "Автомобильные дороги"], [12, 3000]]);
+  put(ws, 66, [[2, "Северная надбавка"], [12, 2000]]);
+  put(ws, 67, [[2, "ВСЕГО по смете"], [7, 19399539], [12, current + 15000 + 35000]]);
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
@@ -146,18 +149,18 @@ describe("form 4 local estimate", () => {
     const earth = report.positions.find((row) => row.code === "ФирЕР01-02-056-09");
     expect(earth).toMatchObject({
       name: "Разработка грунта вручную в траншеях",
-      normUnit: "100 м3 грунта",
+      normUnit: "10 м",
       normQuantity: 0.654038,
-      quantity: 65.4038,
-      unit: "м3 грунта",
+      quantity: 6.54038,
+      unit: "м",
       sectionName: "Раздел 1. Вынос электрических сетей",
       isWorkItem: true,
       currentTotal: 146358,
       laborHours: 318.91,
       machineHours: 20,
     });
-    expect(earth?.quantityBasis).toMatch(/0\.654038 × 100/);
-    expect(earth?.quantityBasis).toMatch(/100 м3 грунта/);
+    expect(earth?.quantityBasis).toMatch(/0\.654038 × 10/);
+    expect(earth?.quantityBasis).toMatch(/10 м/);
     expect(earth?.quantityBasis).toMatch(/не из формулы/);
 
     const bulk = report.positions.find((row) => row.code === "ФирЕР01-01-001");
@@ -196,6 +199,9 @@ describe("form 4 local estimate", () => {
     expect(report.positionsCurrentSum).toBe(185935);
     expect(report.statedTotalCurrent).toBe(185935 + 10000 + 5000 + 35000);
     expect(report.comparison).toMatch(/Накладные 10000/);
+    expect(report.comparison).not.toMatch(/999999|999 999/);
+    expect(report.positions.some((row) => row.currentTotal === 7_580_000)).toBe(false);
+    expect(report.positions.filter((row) => row.code === "ФирЕР01-02-056-09")).toHaveLength(1);
     expect(report.comparison).toMatch(/расхождение сверки 0/);
     expect(report.comparison).toMatch(/расхождение позиций и прямых 0/);
     expect(report.laborHourSum).toBeCloseTo(318.91, 2);
@@ -223,6 +229,9 @@ describe("form 4 local estimate", () => {
     expect(earthStage?.benchmarkSource).toMatch(/Нормативные часы сметы заказчика, графа 15/);
     expect(earthStage?.durationDays).toBe(Math.ceil(318.91 / (2 * 11 * 2)));
     expect(earthStage?.durationNote).toMatch(/ЗТм к чел.-ч не прибавлены/);
+    expect(earthStage?.durationNote).toMatch(/Типовая бригада, допущение, подтвердить ПТО/);
+    expect(earthStage?.durationNote).toMatch(/Производительность не пересчитана/);
+    expect(earthStage?.crewSize).toBe(2);
     const pipe = stages.find((stage) => stage.name === "Монтаж трубопровода");
     expect(pipe?.durationNote).toMatch(/Единицы не совпадают/);
     expect(pipe?.durationDays ?? 0).toBe(0);
@@ -262,6 +271,70 @@ describe("form 4 local estimate", () => {
     expect(text.split("\n")[0]).toBe("файл\tпозиций\tпозиций с чел.-ч\tсумма чел.-ч\tсумма позиций\tВСЕГО по смете\tсверка");
     expect(text).toMatch(/б-смета\.xlsx\t8\t/);
     expect(text).toMatch(/расхождение сверки 0/);
+  });
+
+  it("reads labor hours from the row under the cipher and does not add machine hours again", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("ЛСР");
+    put(ws, 1, [[1, "Форма 4я"], [2, "ЛОКАЛЬНАЯ СМЕТА № 5"]]);
+    put(ws, 3, [[2, "Шифр"], [3, "Объем"]]);
+    put(ws, 4, Array.from({ length: 15 }, (_, index) => [index + 1, index + 1] as [number, number]));
+    put(ws, 6, [[1, 1], [2, "ФЕР01-01-001"], [3, "2"], [12, 5000]]);
+    put(ws, 7, [[2, "Разработка грунта экскаватором"], [3, "100 м3"]]);
+    put(ws, 8, [[2, "Затраты труда рабочих"], [15, 12350]]);
+    put(ws, 9, [[2, "Затраты труда машинистов"], [15, 4000]]);
+    const report = await inspectLsrWorkbook(Buffer.from(await wb.xlsx.writeBuffer()));
+    expect(report.positions).toHaveLength(1);
+    expect(report.positions[0]).toMatchObject({ laborHours: 12350, machineHours: 4000, quantity: 200 });
+    const stages = buildStagesFromEstimatePositions(report.positions.map((position, index) => ({
+      id: `p-${index + 1}`,
+      code: position.code,
+      name: position.name,
+      unit: position.unit,
+      quantity: position.quantity,
+      rate: position.rate,
+      isWorkItem: position.isWorkItem,
+      sourceSectionName: "Земляные",
+      sourceWorkName: position.name,
+      laborHours: position.laborHours,
+      machineHours: position.machineHours,
+    })), "2026-12-03T00:00:00.000Z", null, {
+      weekendDays: [], shiftsPerDay: 2, hoursPerShift: 11, lookups: [],
+    });
+    expect(stages[0]?.durationDays).toBe(Math.ceil(12350 / (2 * 11 * 2)));
+    expect(stages[0]?.durationNote).toMatch(/ЗТм к чел.-ч не прибавлены/);
+    expect(stages[0]?.durationNote).not.toMatch(/16350/);
+  });
+
+  it("takes pay, machines and materials from the last lines before the total, not from a section decoy", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("ЛСР");
+    put(ws, 1, [[1, "Форма 4я"], [2, "ЛОКАЛЬНАЯ СМЕТА № 6"]]);
+    put(ws, 3, [[2, "Шифр"], [3, "Объем"]]);
+    put(ws, 4, Array.from({ length: 15 }, (_, index) => [index + 1, index + 1] as [number, number]));
+    put(ws, 6, [[1, 1], [2, "ФЕР01-01-001"], [3, "1"], [12, 10000]]);
+    put(ws, 7, [[2, "Демонтаж трубопроводов"], [3, "10 м"]]);
+    put(ws, 8, [[2, "Оплата труда рабочих"], [12, 999999]]);
+    put(ws, 30, [[2, "Оплата труда"], [12, 4000]]);
+    put(ws, 31, [[2, "Эксплуатация машин"], [12, 6000]]);
+    put(ws, 32, [[2, "Стоимость материалов"], [12, 5000]]);
+    put(ws, 33, [[2, "Итого"], [12, 18000]]);
+    put(ws, 34, [[2, "В том числе:"]]);
+    put(ws, 35, [[2, "Накладные расходы"], [12, 3000]]);
+    put(ws, 36, [[2, "Сметная прибыль"], [12, 2000]]);
+    put(ws, 37, [[2, "ВЗиС"], [12, 1000]]);
+    put(ws, 38, [[2, "ВСЕГО по смете"], [12, 19000]]);
+    const report = await inspectLsrWorkbook(Buffer.from(await wb.xlsx.writeBuffer()));
+    expect(report.positions).toHaveLength(1);
+    expect(report.positions.some((row) => row.currentTotal === 999999)).toBe(false);
+    expect(report.totals.find((line) => line.key === "fot")?.current).toBe(4000);
+    expect(report.totals.find((line) => line.key === "machines")?.current).toBe(6000);
+    expect(report.totals.find((line) => line.key === "materials")?.current).toBe(5000);
+    expect(report.totals.find((line) => line.key === "overhead")?.current).toBe(3000);
+    expect(report.totals.find((line) => line.key === "direct")?.current).toBe(13000);
+    expect(report.comparison).toMatch(/расхождение позиций и прямых -3000/);
+    expect(report.comparison).toMatch(/расхождение сверки -3000/);
+    expect(report.comparison).not.toMatch(/999999/);
   });
 
   it("keeps a grouped volume and a name that only starts like a cipher", async () => {

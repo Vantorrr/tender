@@ -187,7 +187,7 @@ function footerKey(label: string): LsrTotalLine["key"] | null {
   if (/итого прямые затраты/u.test(text)) return "direct";
   if (/^материалы\b|стоимость материалов/u.test(text)) return "materials";
   if (/эксплуатац\p{L}*\s+машин|^машины\b/u.test(text)) return "machines";
-  if (/^фот\b|фонд оплаты труда|^оплата труда\b/u.test(text)) return "fot";
+  if (/^фот(?:\s|$)|фонд оплаты труда|^оплата труда(?:\s|$)/u.test(text)) return "fot";
   if (/накладн/u.test(text)) return "overhead";
   if (/сметн\p{L}*\s+прибыл/u.test(text)) return "profit";
   if (/взис|временн\p{L}*\s+(?:здан|сооруж)|зимн|снегоборьб|автодорог|автомобильн\p{L}*\s+дорог|север/u.test(text)) return "limited";
@@ -358,12 +358,8 @@ function parseForm4Worksheet(ws: ExcelJS.Worksheet): Form4Sheet | null {
   }
   const width = sheetWidth(ws);
   const positions: LsrPosition[] = [];
-  const totals: LsrTotalLine[] = [];
   let sectionName = "";
   let currentWork = "";
-  let statedTotalBase: number | null = null;
-  let statedTotalCurrent: number | null = null;
-  let footer = false;
   const last = Math.min(ws.rowCount || 8000, 8000);
   const pushPosition = (position: LsrPosition) => {
     if (position.isWorkItem) currentWork = position.name;
@@ -377,47 +373,8 @@ function parseForm4Worksheet(ws: ExcelJS.Worksheet): Form4Sheet | null {
       currentWork = "";
       continue;
     }
-    const label = rowMatch(ws, row, width, /итого прямые|итоги по смете|всего по смете|накладн|сметн\p{L}*\s+прибыл|взис|зимн|снегоборьб|автодорог|автомобильн\p{L}*\s+дорог|северн|материалы|эксплуатац|фонд оплаты|^фот\b|^оплата труда/iu);
-    const key = label && !isItemIndex(ownText(ws, row, columns.index)) ? footerKey(label) : null;
-    if (key === "direct" || key === "grand" || key === "other") footer = true;
-    if (key && (footer || key === "direct" || key === "grand")) {
-      const line: LsrTotalLine = {
-        key,
-        label: label.slice(0, 180),
-        base: money(ownCell(ws, row, columns.baseTotal)),
-        current: money(ownCell(ws, row, columns.currentTotal)),
-      };
-      totals.push(line);
-      if (key === "grand") {
-        statedTotalBase = line.base;
-        statedTotalCurrent = line.current;
-      }
-      continue;
-    }
     const index = ownText(ws, row, columns.index);
-    if (!isItemIndex(index)) {
-      if (footer || !currentWork) continue;
-      const looseName = ownText(ws, row, columns.text);
-      const volumeCell = ownText(ws, row, columns.volume);
-      const looseQty = leadingNumber(volumeCell);
-      const strippedUnit = volumeCell.replace(/^-?\d+(?:[.,]\d+)?\s*/u, "").trim();
-      const looseUnit = looksLikeUnit(strippedUnit) ? strippedUnit : "";
-      if (!looseName || isEstimateNoiseRow(looseName) || isCipher(looseName) || looseQty == null || !looseUnit) continue;
-      const priced = money(ownCell(ws, row, columns.currentTotal)) ?? money(ownCell(ws, row, columns.rate));
-      if (priced == null) continue;
-      pushPosition({
-        code: looseName.slice(0, 48),
-        name: looseName.slice(0, 240),
-        unit: looseUnit,
-        quantity: looseQty,
-        rate: looseQty !== 0 ? roundTo(priced / looseQty, 2) : 0,
-        resourceKind: "material",
-        ...(sectionName ? { sectionName } : {}),
-        currentTotal: priced,
-        quantityBasis: "Строка без шифра под текущей работой: количество и единица в одной ячейке, сумма входит в прямые затраты.",
-      });
-      continue;
-    }
+    if (!isItemIndex(index)) continue;
     const head = ownText(ws, row, columns.text);
     if (!head || isEstimateNoiseRow(head)) continue;
     const volumeText = ownText(ws, row, columns.volume);
@@ -439,22 +396,16 @@ function parseForm4Worksheet(ws: ExcelJS.Worksheet): Form4Sheet | null {
     const { factor, unit } = splitNormUnit(normUnit);
     const quantity = roundTo(normQuantity * factor, 6);
     if (quantity === 0) continue;
-    let currentTotal = money(ownCell(ws, row, columns.currentTotal));
-    let baseTotal = money(ownCell(ws, row, columns.baseTotal));
+    const currentTotal = money(ownCell(ws, row, columns.currentTotal));
+    const baseTotal = money(ownCell(ws, row, columns.baseTotal));
     const workerNumbers = hourNumbers(ownCell(ws, row, columns.labor));
-    const nextMachine = hourNumbers(ownCell(ws, row + 1, columns.labor));
-    const laborHours = workerNumbers[0];
-    const machineHours = workerNumbers[1] ?? nextMachine[0];
-    for (let follow = row + 1; follow <= last; follow += 1) {
-      if (isItemIndex(ownText(ws, follow, columns.index))) break;
-      if (rowMatch(ws, follow, width, /^раздел\s+\d+\b/iu)) break;
-      const followLabel = ownText(ws, follow, columns.text);
-      if (/итого прямые|всего по смете|итоги по смете/iu.test(followLabel)) break;
-      if (/накладн|сметн\p{L}*\s+прибыл|всего с нр/iu.test(followLabel)) break;
-      const ownCurrent = money(ownCell(ws, follow, columns.currentTotal));
-      if (ownCurrent == null) continue;
-      if (/итого по (?:позиц|расценк)/iu.test(followLabel)) currentTotal = ownCurrent;
-      else if (followLabel && !isEstimateNoiseRow(followLabel)) currentTotal = roundTo((currentTotal ?? 0) + ownCurrent, 2);
+    const nameRowHours = hourNumbers(ownCell(ws, row + 1, columns.labor));
+    let laborHours = workerNumbers[0] ?? nameRowHours[0];
+    let machineHours = workerNumbers[0] != null ? (workerNumbers[1] ?? (nameRowHours[0] != null && nameRowHours[0] !== workerNumbers[0] ? nameRowHours[0] : undefined)) : workerNumbers[1];
+    if (laborHours == null) {
+      const trailing = trailingLaborHours(ws, row + 1, last, columns);
+      if (trailing.labor != null) laborHours = trailing.labor;
+      if (machineHours == null && trailing.machine != null) machineHours = trailing.machine;
     }
     const baseRate = money(ownCell(ws, row, columns.rate));
     const rate = currentTotal != null
@@ -490,16 +441,122 @@ function parseForm4Worksheet(ws: ExcelJS.Worksheet): Form4Sheet | null {
     });
     if (positions.length >= 2000) break;
   }
+  const summary = readSummaryBlock(ws, columns, width, last);
   return {
     positions,
     lookedLikeEstimate: true,
     reason: positions.length
       ? ""
       : "шапка 15 граф найдена, но нет позиций с количеством и единицей",
-    statedTotalBase,
-    statedTotalCurrent,
-    totals,
+    statedTotalBase: summary.statedTotalBase,
+    statedTotalCurrent: summary.statedTotalCurrent,
+    totals: summary.totals,
   };
+}
+
+/** Hours that sit on «Затраты труда» under the cipher, when graph 15 of the cipher itself is empty. ЗТм stays machine hours. */
+function trailingLaborHours(
+  ws: ExcelJS.Worksheet,
+  start: number,
+  last: number,
+  columns: Form4Columns,
+): { labor?: number; machine?: number } {
+  let labor: number | undefined;
+  let machine: number | undefined;
+  const end = Math.min(last, start + 8);
+  for (let cursor = start; cursor <= end; cursor += 1) {
+    if (isItemIndex(ownText(ws, cursor, columns.index))) break;
+    const label = ownText(ws, cursor, columns.text);
+    if (!label) continue;
+    if (/^раздел\s+\d+\b/iu.test(label) || isCipher(label)) break;
+    const numbers = hourNumbers(ownCell(ws, cursor, columns.labor));
+    if (!numbers.length) continue;
+    const text = fold(label);
+    if (/накладн|прибыл|всего|итого/u.test(text)) continue;
+    const machineRow = /зтм|затрат\p{L}*\s+труда\s+машин|машинист/u.test(text) && !/рабоч/u.test(text);
+    if (machineRow) {
+      if (machine == null) machine = numbers[0];
+    } else if (labor == null && /затрат\p{L}*\s+труда|чел/u.test(text)) {
+      labor = numbers[0];
+    }
+  }
+  return { labor, machine };
+}
+
+function rowPlain(ws: ExcelJS.Worksheet, row: number, columns: Form4Columns): string {
+  return ownText(ws, row, columns.text) || ownText(ws, row, columns.index);
+}
+
+/** NR, profit and limited costs only from the block after «В том числе:» and before «ВСЕГО». */
+function readSummaryBlock(ws: ExcelJS.Worksheet, columns: Form4Columns, width: number, last: number): {
+  totals: LsrTotalLine[];
+  statedTotalBase: number | null;
+  statedTotalCurrent: number | null;
+} {
+  let grandRow = 0;
+  for (let row = columns.row + 1; row <= last; row += 1) {
+    if (rowMatch(ws, row, width, /^всего по смете(?:\s|$)/iu)) grandRow = row;
+  }
+  if (!grandRow) return { totals: [], statedTotalBase: null, statedTotalCurrent: null };
+  let including = 0;
+  for (let row = grandRow - 1; row > columns.row; row -= 1) {
+    if (/в том числе/iu.test(rowPlain(ws, row, columns))) {
+      including = row;
+      break;
+    }
+  }
+  let totalRow = 0;
+  for (let row = (including || grandRow) - 1; row > columns.row; row -= 1) {
+    const label = rowPlain(ws, row, columns);
+    if (/^итого(?:\s|$)/iu.test(label) && !/прямые|по (?:позиц|расценк|раздел)|накладн/iu.test(label)) {
+      totalRow = row;
+      break;
+    }
+  }
+  const totals: LsrTotalLine[] = [];
+  const from = including ? including + 1 : grandRow;
+  for (let row = from; row < grandRow; row += 1) {
+    const label = rowPlain(ws, row, columns);
+    if (!label || /в том числе/iu.test(label)) continue;
+    const key = footerKey(label);
+    if (key !== "overhead" && key !== "profit" && key !== "limited") continue;
+    totals.push({
+      key,
+      label: label.slice(0, 180),
+      base: money(ownCell(ws, row, columns.baseTotal)),
+      current: money(ownCell(ws, row, columns.currentTotal)),
+    });
+  }
+  const componentUntil = including || grandRow;
+  const picked = new Map<string, LsrTotalLine>();
+  for (let row = Math.max(columns.row + 1, componentUntil - 20); row < componentUntil; row += 1) {
+    const label = rowPlain(ws, row, columns);
+    const key = footerKey(label);
+    if (key !== "fot" && key !== "machines" && key !== "materials") continue;
+    picked.set(key, {
+      key,
+      label: label.slice(0, 180),
+      base: money(ownCell(ws, row, columns.baseTotal)),
+      current: money(ownCell(ws, row, columns.currentTotal)),
+    });
+  }
+  for (const line of picked.values()) totals.push(line);
+  const overhead = roundTo(totals.filter((line) => line.key === "overhead").reduce((sum, line) => sum + (line.current ?? 0), 0), 2);
+  const profit = roundTo(totals.filter((line) => line.key === "profit").reduce((sum, line) => sum + (line.current ?? 0), 0), 2);
+  const subtotal = totalRow ? money(ownCell(ws, totalRow, columns.currentTotal)) : null;
+  const direct = subtotal == null ? null : roundTo(subtotal - overhead - profit, 2);
+  if (direct != null) {
+    totals.unshift({ key: "direct", label: "Прямые (Итого − накладные − прибыль)", base: null, current: direct });
+  }
+  const statedTotalBase = money(ownCell(ws, grandRow, columns.baseTotal));
+  const statedTotalCurrent = money(ownCell(ws, grandRow, columns.currentTotal));
+  totals.push({
+    key: "grand",
+    label: rowPlain(ws, grandRow, columns).slice(0, 180) || "ВСЕГО по смете",
+    base: statedTotalBase,
+    current: statedTotalCurrent,
+  });
+  return { totals, statedTotalBase, statedTotalCurrent };
 }
 
 function resourceKind(name: string, unit: string): LsrPosition["resourceKind"] | undefined {

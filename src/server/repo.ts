@@ -3262,8 +3262,7 @@ function mergeGprManualEdits(fresh: GprStage[], previous: GprStage[]): GprStage[
       const shiftHours = next.outputPerShift11h ?? 0;
       const shifts = next.durationShifts ?? 0;
       if (normHours && hours > 0 && shiftHours > 0 && shifts > 0) {
-        const raw = hours / ((prev.crewSize ?? 0) * shiftHours * shifts);
-        next.durationDays = raw < 1 ? 1 : raw;
+        next.durationDays = Math.ceil(hours / ((prev.crewSize ?? 0) * shiftHours * shifts));
         next.mechanismCount = prev.crewSize;
         next.durationBasis = "output_shift";
       }

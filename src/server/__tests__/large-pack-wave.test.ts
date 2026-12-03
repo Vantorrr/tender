@@ -84,6 +84,6 @@ describe("large customer package calculation", () => {
     expect(cable?.durationDays).toBe(10);
     expect(cable?.resources ?? []).toHaveLength(0);
     expect(cable?.benchmarkCrew?.some((crew) => crew.role.includes("Электро"))).toBe(true);
-    expect(new Set(schedule.stages.map((stage) => stage.start)).size).toBeGreaterThan(1);
+    expect(new Set(schedule.stages.map((stage) => stage.start)).size).toBe(1);
   });
 });

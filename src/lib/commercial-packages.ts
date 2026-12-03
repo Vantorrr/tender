@@ -6,7 +6,7 @@
  * File 4 daily norms (ОРЧ, pipe, extension) staff the crew and,
  * when the file states a daily output, set the length. They are not a price.
  * Drilling has no daily rate in file 4. Estimate labor hours (ЗТ) then
- * become days as hours / (11 h × shifts). A TZ window is still not sliced.
+ * become days as ceil(hours / (N × 11 h × shifts)). A TZ window is still not sliced.
  */
 import { foldNormSearch } from "@/lib/client-norms";
 import { directoryCrew } from "@/lib/crew-benchmarks";
@@ -219,9 +219,12 @@ function heuristicDaily(name: string, unit: string | null): { perDay: number; no
 }
 
 function directoryCrewForCustomerHours(name: string): BenchmarkCrewLine[] {
+  if (matchSiteWorkKind(name) === "pipe") return directoryCrew("pipe");
   const type = workTypeHint(name);
-  if (type === "earth") return directoryCrew("earth");
+  if (type === "earth" || type === "backfill") return directoryCrew("earth");
   if (type === "drilling") return directoryCrew("drilling");
+  if (type === "concrete" || type === "rebar" || type === "formwork") return directoryCrew("concrete");
+  if (type === "install") return directoryCrew("install");
   return [];
 }
 
@@ -303,9 +306,8 @@ function planFromNormHours(input: {
       note: "Нужна бригада: в смете есть чел.-ч, но численность не задана в ТЗ, справочнике или на этапе. Длительность не назначается наугад.",
     };
   }
-  const raw = hours / (crewSize * shiftHours * shifts);
-  if (!(raw > 0) || !Number.isFinite(raw)) return null;
-  const durationDays = raw < 1 ? 1 : raw;
+  const durationDays = durationDaysFromCrewHours(hours, crewSize, shiftHours, shifts);
+  if (!(durationDays > 0)) return null;
   return {
     durationBasis: "output_shift",
     durationDays,
@@ -319,10 +321,14 @@ function planFromNormHours(input: {
     benchmarkSource: GPR_NORM_HOURS_SOURCE,
     benchmarkCrew: input.crew,
     gesnHoursHint: input.gesnHoursHint,
-    note: raw < 1
+    note: durationDays <= 1 && hours < crewSize * shiftHours * shifts
       ? `Нормативных часов меньше одной смены на бригаду из ${crewSize} чел. Этап поставлен на 1 день. Срок ТЗ по строкам сметы не делится.`
-      : `Длительность = чел.-ч / (бригада ${crewSize} × ${shiftHours} ч × ${shifts} смены). Срок ТЗ по строкам сметы не делится.`,
+      : `Длительность = ceil(чел.-ч / (бригада ${crewSize} × ${shiftHours} ч × ${shifts} смены)) = ${durationDays} дн. Срок ТЗ по строкам сметы не делится.`,
   };
+}
+
+function durationDaysFromCrewHours(hours: number, heads: number, shiftHours: number, shifts: number): number {
+  return Math.ceil(hours / (heads * shiftHours * shifts));
 }
 
 function equipmentCount(crew: BenchmarkCrewLine[]): number | null {
@@ -330,11 +336,7 @@ function equipmentCount(crew: BenchmarkCrewLine[]): number | null {
   return counts.length ? Math.max(...counts) : null;
 }
 
-function ceilShiftDays(hours: number, heads: number, shiftHours: number, shifts: number): number {
-  return Math.ceil(hours / (heads * shiftHours * shifts));
-}
-
-/** Graph-15 hours. Crew comes from the directory. ЗТм is not added to worker hours. */
+/** Graph-15 hours. ЗТм is stored apart and is not added to worker hours. */
 function planFromCustomerGraph(input: {
   labor: number;
   machine: number;
@@ -347,15 +349,15 @@ function planFromCustomerGraph(input: {
 }): CommercialStagePlan {
   const crew = input.crewSize != null && input.crewSize > 0 ? input.crewSize : laborCrewSize(input.crewLines);
   const machines = equipmentCount(input.crewLines);
-  const laborDays = input.labor > 0 && crew ? ceilShiftDays(input.labor, crew, input.shiftHours, input.shifts) : null;
-  const machineDays = input.machine > 0 && machines ? ceilShiftDays(input.machine, machines, input.shiftHours, input.shifts) : null;
-  const durationDays = laborDays != null && machineDays != null ? Math.max(laborDays, machineDays) : laborDays ?? machineDays;
+  const mechanized = !(input.labor > 0) && input.machine > 0;
+  const hours = mechanized ? input.machine : input.labor;
+  const heads = mechanized ? (machines ?? crew) : crew;
+  const durationDays = hours > 0 && heads ? durationDaysFromCrewHours(hours, heads, input.shiftHours, input.shifts) : null;
   const note = [
-    laborDays != null ? `Ручные работы: ceil(${input.labor} чел.-ч / (${crew} × ${input.shiftHours} ч × ${input.shifts} смены)) = ${laborDays} дн.` : "",
-    machineDays != null ? `Механизированные: ceil(${input.machine} маш.-ч / (${machines} машин × ${input.shiftHours} ч × ${input.shifts} смены)) = ${machineDays} дн. ЗТм к чел.-ч не прибавлены.` : "",
-    input.labor > 0 && !crew ? "Нужна бригада: численность в смете не задана и в справочнике бригады нет." : "",
-    input.machine > 0 && !machines ? "Число машин в справочнике не задано, маш.-ч к чел.-ч не прибавлены." : "",
-    laborDays != null && machineDays != null ? "Длительность — большая из двух, часы не складываются." : "",
+    durationDays != null ? `Длительность = ceil(${hours} ${mechanized ? "маш.-ч" : "чел.-ч"} / (${heads} × ${input.shiftHours} ч × ${input.shifts} смены)) = ${durationDays} дн.` : "",
+    input.labor > 0 && input.machine > 0 ? "ЗТм к чел.-ч не прибавлены." : "",
+    hours > 0 && !heads ? "Нужна бригада: численность в смете не задана и в справочнике бригады нет." : "",
+    !input.crewSize && heads ? "Типовая бригада, допущение, подтвердить ПТО." : "",
     input.unitNote ?? "",
     "Зима и север длительность не меняют. Производительность не пересчитана.",
   ].filter(Boolean).join(" ");
@@ -414,16 +416,15 @@ export function planCommercialStage(input: {
   const hoursPerShift = Number.isFinite(input.hoursPerShift) && (input.hoursPerShift ?? 0) > 0 ? input.hoursPerShift! : 11;
   const kind = matchSiteWorkKind(input.workName);
   const sitePreview = kind ? sitePlan(kind, input.workName, input.unit, input.volume, input.gesnHoursHint) : null;
+  const hoursCrew = sitePreview?.benchmarkCrew?.length
+    ? sitePreview.benchmarkCrew
+    : directoryCrewForCustomerHours(input.workName);
   if (input.customerHours) {
     const unitNote = sitePreview?.note?.startsWith("Единицы не совпадают") ? sitePreview.note : null;
     return planFromCustomerGraph({
       labor: input.customerHours.labor,
       machine: input.customerHours.machine,
-      crewLines: sitePreview?.benchmarkCrew?.length
-        ? sitePreview.benchmarkCrew
-        : heuristicCrew(input.workName).length
-          ? heuristicCrew(input.workName)
-          : directoryCrewForCustomerHours(input.workName),
+      crewLines: hoursCrew,
       crewSize: input.crewSize ?? null,
       shiftHours: hoursPerShift,
       shifts,
@@ -431,7 +432,7 @@ export function planCommercialStage(input: {
       unitNote,
     });
   }
-  const site = kind ? sitePlan(kind, input.workName, input.unit, input.volume, input.gesnHoursHint) : null;
+  const site = sitePreview;
   if (site && (site.durationDays ?? 0) > 0) return site;
   const picked = pickShiftOutput(input.workName, input.unit, input.lookups);
   if (picked.status === "unique" && input.volume != null && input.volume > 0) {
@@ -552,8 +553,9 @@ function sitePlan(
 }
 
 function floorNormHourDay(days: number | null, benchmarkSource?: string | null): number | null {
-  if (days == null || !(days > 0) || days >= 1) return days;
-  return (benchmarkSource ?? "").startsWith("Нормативные часы сметы") ? 1 : days;
+  if (days == null || !(days > 0)) return days;
+  if ((benchmarkSource ?? "").startsWith("Нормативные часы")) return Math.ceil(days);
+  return days;
 }
 
 export function durationFromStored(stage: {

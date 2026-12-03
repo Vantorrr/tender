@@ -283,7 +283,7 @@ describe("commercial package duration", () => {
       gesnHoursHint: 40,
     });
     expect(drilling.durationBasis).toBe("output_shift");
-    expect(drilling.durationDays).toBeCloseTo(2648.0544 / (2 * 22), 5);
+    expect(drilling.durationDays).toBe(Math.ceil(2648.0544 / (2 * 22)));
     expect(drilling.durationDays ?? 0).toBeGreaterThanOrEqual(1);
     expect(drilling.benchmarkSource).toMatch(/Нормативные часы сметы/);
     expect(drilling.note).toMatch(/не делится/);
@@ -299,7 +299,7 @@ describe("commercial package duration", () => {
       lookups: [],
       gesnHoursHint: 40,
     });
-    expect(overridden.durationDays).toBeCloseTo(2648.0544 / (4 * 22), 5);
+    expect(overridden.durationDays).toBe(Math.ceil(2648.0544 / (4 * 22)));
     expect(overridden.mechanismCount).toBe(4);
 
     const short = planCommercialStage({
@@ -413,7 +413,7 @@ describe("commercial package duration", () => {
     });
     const bore = stages.find((stage) => stage.name.includes("Бурение"))!;
     const idle = stages.find((stage) => stage.name === "Погрузка")!;
-    expect(bore.durationDays).toBeCloseTo(2648.0544 / (2 * 22), 5);
+    expect(bore.durationDays).toBe(Math.ceil(2648.0544 / (2 * 22)));
     expect(bore.crewSize).toBe(2);
     expect(bore.start).toBe("2026-12-01");
     expect(bore.end > bore.start).toBe(true);
@@ -422,6 +422,36 @@ describe("commercial package duration", () => {
     expect(idle.durationDays).toBeUndefined();
     expect(idle.start).toBe(idle.end);
     expect(idle.end).not.toBe(deadline.end);
+  });
+
+  it("marks a directory crew as an assumption and leaves an unknown trade without one", () => {
+    const concrete = planCommercialStage({
+      workName: "Бетонирование фундаментной плиты",
+      unit: "м3",
+      volume: 40,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: { labor: 100, machine: 40 },
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(concrete.durationDays).toBe(Math.ceil(100 / (4 * 11 * 2)));
+    expect(concrete.note).toMatch(/Типовая бригада, допущение, подтвердить ПТО/);
+    expect(concrete.note).toMatch(/Производительность не пересчитана/);
+    expect(concrete.note).toMatch(/ЗТм к чел.-ч не прибавлены/);
+    expect(concrete.benchmarkCrew.find((line) => line.role === "Бетонщики")?.count).toBe(4);
+    const unknown = planCommercialStage({
+      workName: "Огнезащитная обработка",
+      unit: "м2",
+      volume: 10,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: { labor: 80, machine: 0 },
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(unknown.durationDays).toBeNull();
+    expect(unknown.note).toMatch(/Нужна бригада/);
   });
 
   it("keeps a volume row unconfirmed until someone confirms it", () => {
@@ -451,18 +481,18 @@ describe("commercial package duration", () => {
     const ground = stages.find((stage) => stage.name.includes("заземл"))!;
     expect(earth.durationDays).toBe(10);
     expect(bore.durationDays).toBe(20);
-    expect(bore.start > earth.end).toBe(true);
-    expect(base.start > bore.end).toBe(true);
+    expect(bore.start).toBe(earth.start);
+    expect(base.start).toBe(earth.start);
     expect(cable.durationDays).toBe(10);
-    expect(cable.start > base.end).toBe(true);
-    expect(ground.start > cable.end).toBe(true);
-    expect(base.dependsOn).toBe(bore.id);
-    expect(cable.dependencyType).toBe("FS");
+    expect(cable.start).toBe(earth.start);
+    expect(ground.start).toBe(earth.start);
+    expect(base.dependsOn).toBeUndefined();
+    expect(cable.dependencyType).toBeUndefined();
     expect(earth.benchmarkCrew?.some((crew) => crew.kind === "equipment")).toBe(true);
     expect(cable.benchmarkCrew?.some((crew) => crew.role.includes("Электро"))).toBe(true);
     expect(earth.resources ?? []).toHaveLength(0);
     expect(cable.resources ?? []).toHaveLength(0);
-    expect(new Set(stages.map((stage) => stage.start)).size).toBeGreaterThan(1);
+    expect(new Set(stages.map((stage) => stage.start)).size).toBe(1);
     const idle = placeStagePhases("2026-12-01", [], [
       { phase: 1, durationDays: 10 },
       { phase: 2, durationDays: null },
