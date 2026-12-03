@@ -346,13 +346,6 @@ function enirCrewMatch(name: string): { crew: BenchmarkCrewLine[]; note: string 
       note: `ЕНиР Е25-1 табл.1: такелажники 4 и 2 разр., 2 чел. при высоте до 1,5 м (при 1,5–4 м в норме 4 чел.). ${ENIR_LINK_NOTE}`,
     };
   }
-  if (/трамбовк|уплотнение грунта/u.test(text)) {
-    const pneumatic = /пневматическ/u.test(text) ? " Для пневмотрамбовок состава в норме нет." : "";
-    return {
-      crew: directoryCrew("tamper"),
-      note: `ЕНиР Е2-1-59 табл.2: землекоп 3 разр., электротрамбовка, 1 чел.${pneumatic} ${ENIR_LINK_NOTE}`,
-    };
-  }
   if (/окраска|огрунтовк|обеспыливан|химическая очистка|грунтовк/u.test(text)) {
     return {
       crew: directoryCrew("painting"),
