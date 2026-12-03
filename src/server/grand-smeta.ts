@@ -862,6 +862,10 @@ export type AnalyzeUploadOptions = {
   useLlm?: boolean;
   /** Raster OCR of scans. Upload and archive ingest pass false. */
   heavyOcr?: boolean;
+  /** Stored document category. A contract is a contract even when the file name is not. */
+  category?: string;
+  /** Stored document title, used the same way as the file name. */
+  title?: string;
 };
 
 function analyzeGsfx(fileName: string, buf: Buffer): UploadAnalysis {
@@ -1041,7 +1045,7 @@ export async function analyzeUpload(
       );
     }
     const numbered = await parseDocxNumberedParagraphs(buf);
-    const analysis = analysisFromDocx(fileName, docx, numbered);
+    const analysis = analysisFromDocx(fileName, docx, numbered, { category: options.category, title: options.title });
     return maybeRefineNote(
       analysis,
       {
