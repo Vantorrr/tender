@@ -464,7 +464,7 @@ export function PlanFactGantt({
         </div>
       </div>
 
-      <div className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tk-line)] bg-stone-50 px-3 py-2 text-xs text-[var(--tk-muted)] ${timelineOnly ? "hidden" : ""}`}>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tk-line)] bg-stone-50 px-3 py-2 text-xs text-[var(--tk-muted)]">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span className="inline-flex items-center gap-1.5"><i className="h-3 w-5 rounded-full bg-stone-300" /> План</span>
           <span className="inline-flex items-center gap-1.5" data-testid="gantt-legend-no-norm"><i className="h-3 w-5 rounded-sm border border-amber-800" style={{ backgroundColor: "#fff7ed", backgroundImage: "repeating-linear-gradient(135deg, #b45309 0 4px, #fff7ed 4px 8px)" }} /> нет нормы</span>
