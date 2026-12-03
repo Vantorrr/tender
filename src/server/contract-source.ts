@@ -1,7 +1,8 @@
 import ExcelJS from "exceljs";
 import type { DocumentItem } from "@/lib/types";
-import { parseDocxBuffer } from "@/server/docx-parse";
+import { parseDocxBuffer, parseDocxNumberedParagraphs } from "@/server/docx-parse";
 import {
+  assembleContractClauses,
   contractParagraphs,
   type ContractParagraph,
 } from "@/server/contract-risk";
@@ -74,6 +75,8 @@ export async function paragraphsFromDocument(document: Pick<DocumentItem, "fileN
   if (!bytes) return [];
   const name = document.fileName.toLowerCase();
   if (name.endsWith(".docx")) {
+    const numbered = await parseDocxNumberedParagraphs(bytes);
+    if (numbered) return assembleContractClauses(numbered);
     const parsed = await parseDocxBuffer(bytes);
     return contractParagraphs((parsed?.paragraphs ?? []).map((paragraph) => paragraph.text).join("\n"));
   }

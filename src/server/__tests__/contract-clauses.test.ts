@@ -1,7 +1,8 @@
 import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
-import { parseDocxBuffer } from "@/server/docx-parse";
+import { parseDocxBuffer, parseDocxNumberedParagraphs } from "@/server/docx-parse";
 import {
+  assembleContractClauses,
   isProgramContractText,
   parseContractParagraphs,
   contractParagraphs,
@@ -63,5 +64,78 @@ describe("contract clauses from the source document", () => {
     expect(isContractDocument({ fileName: "Приложение 2 к договору.xlsx", title: "к договору" })).toBe(false);
     expect(isContractDocument({ fileName: "смета.xlsx", title: "договорная цена" })).toBe(false);
     expect(isContractDocument({ fileName: "извещение.pdf", title: "Извещение" })).toBe(false);
+  });
+
+  it("restores Word autonumbers, quotes the whole clause, and keeps high risks after grouping", async () => {
+    const penaltyParent = "Подрядчик уплачивает пеню в случаях:";
+    const penaltyChild = "в размере 0,4% от цены договора за каждый день просрочки.";
+    const penaltyTail = "- подлежащего зачету авансового платежа,";
+    const penaltySecond = "За просрочку заказчик уплачивает пеню 0,2% от цены за каждый день.";
+    const refusal = "Заказчик вправе отказаться от договора в одностороннем порядке.";
+    const warranty = "Гарантийные обязательства сохраняются на весь срок.";
+    const jurisdiction = "Споры рассматриваются в арбитражном суде по месту нахождения заказчика.";
+    const numbered = (text: string, ilvl: number) => {
+      const escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      return `<w:p><w:pPr><w:numPr><w:ilvl w:val="${ilvl}"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t xml:space="preserve">${escaped}</w:t></w:r></w:p>`;
+    };
+    const plain = (text: string) => {
+      const escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      return `<w:p><w:r><w:t xml:space="preserve">${escaped}</w:t></w:r></w:p>`;
+    };
+    const toc = `<w:p><w:pPr><w:pStyle w:val="TOC1"/></w:pPr><w:hyperlink w:anchor="_Toc20"><w:r><w:t>20.ГАРАНТИЙНЫЙ СРОК</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>40</w:t></w:r></w:hyperlink></w:p>`;
+    const body = [
+      toc,
+      numbered("ОТВЕТСТВЕННОСТЬ СТОРОН", 0),
+      numbered(penaltyParent, 1),
+      numbered(penaltyChild, 2),
+      plain(penaltyTail),
+      numbered(penaltySecond, 1),
+      ...Array.from({ length: 7 }, () => numbered(refusal, 1)),
+      numbered("ГАРАНТИЙНЫЙ СРОК", 0),
+      ...Array.from({ length: 30 }, () => numbered(warranty, 1)),
+      numbered("ПОДСУДНОСТЬ", 0),
+      numbered(jurisdiction, 1),
+    ].join("");
+    const numbering = `<?xml version="1.0" encoding="UTF-8"?>
+      <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:abstractNum w:abstractNumId="0">
+          <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+          <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1.%2."/></w:lvl>
+          <w:lvl w:ilvl="2"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1.%2.%3."/></w:lvl>
+        </w:abstractNum>
+        <w:num w:numId="1"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="12"/></w:lvlOverride></w:num>
+      </w:numbering>`;
+    const zip = new JSZip();
+    zip.file("word/document.xml", `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`);
+    zip.file("word/numbering.xml", numbering);
+    const rows = await parseDocxNumberedParagraphs(Buffer.from(await zip.generateAsync({ type: "nodebuffer" })));
+    expect(rows?.find((row) => row.text === penaltyChild)?.clause).toBe("12.1.1");
+    expect(rows?.find((row) => row.text === penaltyChild)?.section).toBe("ОТВЕТСТВЕННОСТЬ СТОРОН");
+    expect(rows?.some((row) => row.toc && row.text.includes("ГАРАНТИЙНЫЙ СРОК"))).toBe(true);
+    const review = parseContractParagraphs(assembleContractClauses(rows ?? []));
+    const penalty = review.remarks.find((remark) => remark.text.startsWith("Штраф или пеня"));
+    const advance = review.remarks.find((remark) => remark.text === "Аванс");
+    const refusalRemark = review.remarks.find((remark) => /односторонн/i.test(remark.text));
+    const warrantyRemark = review.remarks.filter((remark) => remark.text.startsWith("Гарантийные"));
+    const court = review.remarks.find((remark) => remark.text.startsWith("Подсудность"));
+    expect(review.remarks).toHaveLength(5);
+    expect(review.remarks.map((remark) => remark.severity)).toEqual(["high", "high", "medium", "medium", "low"]);
+    expect(penalty?.clause).toBe("12.1.1 · ОТВЕТСТВЕННОСТЬ СТОРОН; 12.2 · ОТВЕТСТВЕННОСТЬ СТОРОН");
+    expect(penalty?.sourceExcerpt).toContain("0,4%");
+    expect(penalty?.sourceExcerpt).toContain("0,2%");
+    expect(penalty?.sourceExcerpt).toContain("подлежащего зачету авансового платежа");
+    expect(penalty?.sourceExcerpt.startsWith("-")).toBe(false);
+    expect(advance?.sourceExcerpt).toContain(penaltyParent);
+    expect(advance?.sourceExcerpt.startsWith("-")).toBe(false);
+    expect(refusalRemark?.clause?.split("; ")).toHaveLength(7);
+    expect(refusalRemark?.severity).toBe("high");
+    expect(warrantyRemark).toHaveLength(1);
+    expect(warrantyRemark[0]?.clause).toContain("13.1 · ГАРАНТИЙНЫЙ СРОК");
+    expect(warrantyRemark[0]?.clause).toContain("13.30 · ГАРАНТИЙНЫЙ СРОК");
+    expect(warrantyRemark[0]?.sourceExcerpt.endsWith(".")).toBe(true);
+    expect(warrantyRemark[0]?.sourceExcerpt.length).toBeLessThanOrEqual(900);
+    expect(court?.clause).toBe("14.1 · ПОДСУДНОСТЬ");
+    expect(review.remarks.some((remark) => /СРОК40|20\.ГАРАНТИЙНЫЙ|_Toc/.test(remark.sourceExcerpt))).toBe(false);
+    expect(review.remarks.some((remark) => remark.sourceExcerpt.trim() === penaltyTail)).toBe(false);
   });
 });

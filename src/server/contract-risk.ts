@@ -4,6 +4,7 @@
  * remarks with source excerpts. Empty/short input → no invented risks.
  */
 
+import { clipAtSentence } from "@/lib/analytical-note";
 import type { RiskRemark } from "@/lib/types";
 import { CONTRACT_CHECKLIST, parseContractChecklist } from "@/lib/wave23";
 import { completeJson, modelConfigured } from "@/server/openrouter";
@@ -87,7 +88,48 @@ const RULES: Rule[] = [
 export type ContractParagraph = {
   text: string;
   clause?: string;
+  /** Section heading this clause belongs to, for example «ГАРАНТИЙНЫЙ СРОК». */
+  section?: string;
+  /** Numbered pieces glued into this clause. The quote is their joined text. */
+  parts?: Array<{ text: string; clause?: string }>;
 };
+
+export type ClauseRow = {
+  text: string;
+  clause?: string | null;
+  ilvl?: number | null;
+  toc?: boolean;
+};
+
+const QUOTE_LIMIT = 900;
+const REMARK_LIMIT = 24;
+const TOC_LINE = /^\d+(?:\.\d+)*\.[A-ZА-ЯЁ][A-ZА-ЯЁ]{2,}\d{1,4}$/u;
+
+/** Contents line: page number glued on, or a tab before the page number. */
+export function isTableOfContentsLine(text: string): boolean {
+  const compact = text.replace(/\s+/gu, "");
+  return TOC_LINE.test(compact) || /\t\s*\d{1,4}\s*$/u.test(text);
+}
+
+/** Short all-caps title such as «ГАРАНТИЙНЫЙ СРОК», not a sentence of the clause. */
+export function looksLikeSectionHeading(text: string): boolean {
+  const core = text.replace(/^\d+(?:\.\d+)*[.)\s]*/u, "").trim();
+  if (!core || core.length > 80 || /[.!?]/.test(core)) return false;
+  const words = core.split(/\s+/u).filter(Boolean);
+  if (words.length > 8) return false;
+  const letters = core.replace(/[^A-Za-zА-Яа-яЁё]/gu, "");
+  if (letters.length < 4) return false;
+  const upper = letters.replace(/[^A-ZА-ЯЁ]/gu, "").length;
+  return upper / letters.length >= 0.75;
+}
+
+function sectionTitle(text: string): string {
+  return text.replace(/^\d+(?:\.\d+)*[.)\s]*/u, "").trim() || text;
+}
+
+function isDashContinuation(text: string): boolean {
+  return /^[-–—•](?:\s|$)/u.test(text) || /^[а-яё]\)/iu.test(text);
+}
 
 const PROGRAM_TEXT = /проверьте цитаты|не юридическ|разбор docx|ии-анализ недоступен|это не замена юридическ|служебн\p{L}*\s+текст/iu;
 
@@ -105,14 +147,60 @@ export function needsCustomerChoice(paragraph: string): boolean {
   return /\[[^\]\n]{1,240}\]/.test(paragraph);
 }
 
-/** Split a contract into whole paragraphs. A numbered line is one clause, not a cut window. */
+/**
+ * One clause is a numbered paragraph plus its continuations and deeper subpoints.
+ * A contents line and a section heading do not become a quote.
+ */
+export function assembleContractClauses(rows: ClauseRow[]): ContractParagraph[] {
+  const clauses: ContractParagraph[] = [];
+  let section = "";
+  let current: { clause?: string; section: string; ilvl: number | null; parts: Array<{ text: string; clause?: string }> } | null = null;
+  const flush = () => {
+    if (!current) return;
+    const text = current.parts.map((part) => part.text).join(" ").replace(/\s+/gu, " ").trim();
+    if (text.length >= 8 && !isProgramContractText(text)) {
+      clauses.push({
+        text,
+        ...(current.clause ? { clause: current.clause } : {}),
+        ...(current.section ? { section: current.section } : {}),
+        parts: current.parts,
+      });
+    }
+    current = null;
+  };
+  for (const row of rows) {
+    const text = row.text.replace(/\s+/gu, " ").trim();
+    if (!text || row.toc || isTableOfContentsLine(text) || isProgramContractText(text)) continue;
+    const numbered = row.clause && /^\d+(?:\.\d+)*$/u.test(row.clause) ? row.clause : clauseNumberOf(text);
+    const heading = (row.ilvl === 0 || row.ilvl == null) && looksLikeSectionHeading(text);
+    if (heading) {
+      flush();
+      section = sectionTitle(text);
+      continue;
+    }
+    const child = Boolean(current && numbered && row.ilvl != null && current.ilvl != null && row.ilvl > current.ilvl);
+    const continuation = Boolean(current && (isDashContinuation(text) || child || (row.ilvl == null && !numbered && /^[а-яё]/u.test(text))));
+    if (numbered && !continuation) {
+      flush();
+      current = { clause: numbered, section, ilvl: row.ilvl ?? null, parts: [{ text, clause: numbered }] };
+      continue;
+    }
+    if (current && continuation) {
+      current.parts.push({ text, ...(numbered ? { clause: numbered } : {}) });
+      continue;
+    }
+    flush();
+    if (text.length >= 8) clauses.push({ text, ...(section ? { section } : {}), parts: [{ text }] });
+  }
+  flush();
+  return clauses;
+}
+
+/** Split a contract into whole clauses. A numbered line starts a clause; a dash line continues it. */
 export function contractParagraphs(text: string): ContractParagraph[] {
   const lines = text.split(/\n+/u).map((line) => line.replace(/[ \t]+/gu, " ").trim()).filter(Boolean);
   const source = lines.length ? lines : [text.replace(/\s+/gu, " ").trim()];
-  return source.filter((line) => line.length >= 8 && !isProgramContractText(line)).map((line) => {
-    const clause = clauseNumberOf(line);
-    return clause ? { text: line, clause } : { text: line };
-  });
+  return assembleContractClauses(source.map((line) => ({ text: line })));
 }
 
 export type RiskParseResult = {
@@ -155,38 +243,72 @@ export async function reviewContractText(
   };
 }
 
-function remarkFor(rule: Rule, paragraph: ContractParagraph): ParsedRiskRemark {
-  const choice = needsCustomerChoice(paragraph.text);
-  return {
-    text: choice ? `${rule.text}. Нужно выбрать` : rule.text,
-    sourceExcerpt: paragraph.text,
-    ...(paragraph.clause ? { clause: paragraph.clause } : {}),
-    status: "otkryto",
-    severity: rule.severity,
-  };
+function pointsFor(rule: Rule, paragraph: ContractParagraph): string[] {
+  const parts = paragraph.parts?.length ? paragraph.parts : [{ text: paragraph.text, clause: paragraph.clause }];
+  const own = [...new Set(parts.flatMap((part) => (part.clause && rule.pattern.test(part.text) ? [part.clause] : [])))];
+  if (own.length) return own;
+  let accumulated = "";
+  let last = paragraph.clause;
+  for (const part of parts) {
+    accumulated = accumulated ? `${accumulated} ${part.text}` : part.text;
+    if (part.clause) last = part.clause;
+    if (rule.pattern.test(accumulated) && last) return [last];
+  }
+  return last ? [last] : [];
 }
 
+function clauseLabel(points: string[], section?: string): string {
+  const numbers = [...new Set(points.filter(Boolean))].join(", ");
+  if (!numbers) return section ?? "";
+  return section ? `${numbers} · ${section}` : numbers;
+}
+
+function quoteOf(excerpts: string[]): string {
+  const joined = excerpts.join(" ");
+  if (joined.length <= QUOTE_LIMIT) return joined;
+  return clipAtSentence(joined, QUOTE_LIMIT).text;
+}
+
+const SEVERITY_ORDER: Record<RiskRemark["severity"], number> = { high: 0, medium: 1, low: 2 };
+
 export function parseContractParagraphs(paragraphs: ContractParagraph[]): RiskParseResult {
-  const found: ParsedRiskRemark[] = [];
-  const seen = new Set<string>();
+  type Group = { rule: Rule; choice: boolean; labels: string[]; excerpts: string[]; order: number };
+  const groups = new Map<string, Group>();
+  let order = 0;
   for (const paragraph of paragraphs) {
-    if (isProgramContractText(paragraph.text)) continue;
+    if (isProgramContractText(paragraph.text) || isTableOfContentsLine(paragraph.text)) continue;
     let penaltyTaken = false;
     for (const rule of RULES) {
       if (!rule.pattern.test(paragraph.text)) continue;
       if (rule.id.startsWith("penalty") && penaltyTaken) continue;
-      const key = `${rule.id}:${paragraph.clause ?? paragraph.text}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
       if (rule.id.startsWith("penalty")) penaltyTaken = true;
-      found.push(remarkFor(rule, paragraph));
-      if (found.length >= 24) break;
+      const label = clauseLabel(pointsFor(rule, paragraph), paragraph.section);
+      let group = groups.get(rule.id);
+      if (!group) {
+        group = { rule, choice: false, labels: [], excerpts: [], order: order++ };
+        groups.set(rule.id, group);
+      }
+      if (needsCustomerChoice(paragraph.text)) group.choice = true;
+      if (label && !group.labels.includes(label)) group.labels.push(label);
+      if (!group.excerpts.includes(paragraph.text)) group.excerpts.push(paragraph.text);
     }
-    if (found.length >= 24) break;
   }
+  const remarks: ParsedRiskRemark[] = [...groups.values()]
+    .sort((a, b) => SEVERITY_ORDER[a.rule.severity] - SEVERITY_ORDER[b.rule.severity] || a.order - b.order)
+    .slice(0, REMARK_LIMIT)
+    .map((group) => {
+      const clause = group.labels.filter(Boolean).join("; ");
+      return {
+        text: group.choice ? `${group.rule.text}. Нужно выбрать` : group.rule.text,
+        sourceExcerpt: quoteOf(group.excerpts),
+        ...(clause ? { clause } : {}),
+        status: "otkryto" as const,
+        severity: group.rule.severity,
+      };
+    });
   return {
-    remarks: found,
-    status: found.length > 0 ? "ok" : "нет данных",
+    remarks,
+    status: remarks.length > 0 ? "ok" : "нет данных",
     disclaimer: RISK_HELPER_DISCLAIMER,
   };
 }
