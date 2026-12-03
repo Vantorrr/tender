@@ -1030,7 +1030,7 @@ export async function analyzeUpload(
     return analyzeGenericWorkbook(fileName, workbook);
   }
   if (fileType === "docx" || fileName.toLowerCase().endsWith(".docx")) {
-    const { analysisFromDocx, parseDocxBuffer } = await import(
+    const { analysisFromDocx, parseDocxBuffer, parseDocxNumberedParagraphs } = await import(
       "@/server/docx-parse"
     );
     const docx = await parseDocxBuffer(buf);
@@ -1040,7 +1040,8 @@ export async function analyzeUpload(
         "DOCX повреждён или не содержит word/document.xml."
       );
     }
-    const analysis = analysisFromDocx(fileName, docx);
+    const numbered = await parseDocxNumberedParagraphs(buf);
+    const analysis = analysisFromDocx(fileName, docx, numbered);
     return maybeRefineNote(
       analysis,
       {

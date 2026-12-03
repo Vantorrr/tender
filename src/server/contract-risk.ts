@@ -4,6 +4,7 @@
  * remarks with source excerpts. Empty/short input → no invented risks.
  */
 
+import { isGeneralClauseWithoutSanction } from "@/lib/contract-remarks";
 import type { RiskRemark } from "@/lib/types";
 import { CONTRACT_CHECKLIST, parseContractChecklist } from "@/lib/wave23";
 import { completeJson, modelConfigured } from "@/server/openrouter";
@@ -312,6 +313,7 @@ export function parseContractParagraphs(paragraphs: ContractParagraph[]): RiskPa
   let order = 0;
   for (const paragraph of paragraphs) {
     if (isProgramContractText(paragraph.text) || isTableOfContentsLine(paragraph.text)) continue;
+    if (isGeneralClauseWithoutSanction(paragraph.text)) continue;
     let penaltyTaken = false;
     for (const rule of RULES) {
       if (!rule.pattern.test(paragraph.text)) continue;

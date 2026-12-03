@@ -14,6 +14,8 @@ import type {
 } from "@/lib/types";
 import { parseDecimal } from "@/lib/calc-math";
 import {
+  assembleContractClauses,
+  clipQuote,
   isTableOfContentsLine,
   looksLikeSectionHeading,
   parseContractRisksDetailed,
@@ -317,13 +319,75 @@ function cite(
   };
 }
 
+const CONDITION_TOPICS: Array<{ pattern: RegExp }> = [
+  { pattern: /срок\p{L}*\s+(?:выполнен|работ)/iu },
+  { pattern: /срок\p{L}*\s+действ|срок\p{L}{0,8}\s+(?:договор|составл)/iu },
+  { pattern: /срок\p{L}{0,6}\s+оплат|порядок\s+(?:оплат|расчет)|оплат\p{L}{0,8}\s+в\s+течение/iu },
+  { pattern: /цен[аы]\s+договор|договорн\p{L}*\s+цен|стоимость\s+(?:работ|договор)/iu },
+  { pattern: /аванс/iu },
+  { pattern: /(?:пен\p{L}*|штраф|неустойк)[^.\n]{0,120}за\s+каждый\s+день|0,\d+\s*%\s*за\s+каждый\s+день/iu },
+  { pattern: /гарантийн/iu },
+  { pattern: /при[её]мк/iu },
+  { pattern: /расторжен|односторонн\p{L}*\s+(?:отказ|порядк)|отказаться\s+от\s+договор/iu },
+  { pattern: /подсудност|арбитражн\p{L}*\s+суд/iu },
+];
+
+function abbreviationPeriod(prefix: string): boolean {
+  return /(?:^|[\s(])(?:(?:[кт])\.[дпе]|раб|мес|руб|тыс|шт|чел|кв|см|мм|стр|коп|ул|п|г|д|ст)\.$/iu.test(prefix.slice(-16));
+}
+
+function firstConditionSentence(text: string): string {
+  const clean = text.replace(/\s+/gu, " ").trim();
+  for (const match of clean.matchAll(/[.!?](?=\s|$)/gu)) {
+    const at = match.index ?? -1;
+    if (at < 12) continue;
+    if (match[0] === "." && abbreviationPeriod(clean.slice(0, at + 1))) continue;
+    if (at <= 220) return clean.slice(0, at + 1);
+    break;
+  }
+  return clipQuote(clean, 180);
+}
+
+/** Up to ten substantive contract clauses, one short sentence each, with the Word number. */
+export function contractConditionLines(
+  rows: NumberedDocxParagraph[],
+): Array<{ line: string; clause?: string; sentence: string }> {
+  const assembled = assembleContractClauses(rows);
+  const sectionAt = assembled.findIndex((clause) => clause.section);
+  const body = (sectionAt > 0 ? assembled.slice(sectionAt) : assembled).filter(
+    (clause) => !isTableOfContentsLine(clause.text),
+  );
+  const used = new Set<string>();
+  const found: Array<{ line: string; clause?: string; sentence: string }> = [];
+  for (const topic of CONDITION_TOPICS) {
+    const match = body.find((clause) => !used.has(clause.text) && topic.pattern.test(clause.text));
+    if (!match) continue;
+    used.add(match.text);
+    const sentence = firstConditionSentence(match.text);
+    const line = match.clause ? `п. ${match.clause}: ${sentence}` : sentence;
+    found.push({ line, clause: match.clause, sentence });
+    if (found.length >= 10) break;
+  }
+  return found;
+}
+
+function contractFileName(fileName: string): boolean {
+  const bare = fileName
+    .replace(/\.[a-z0-9]{1,5}$/iu, "")
+    .replace(/^[«"(\s]+/u, "")
+    .replace(/^(?:№\s*)?(?:\d{1,4}(?:[./-]\d{1,4})*[\s.)-]*)+/u, "")
+    .trim();
+  return /^(?:проект\s+)?(?:договор|контракт)(?:а|у|ом|е|ы|ов|ам|ами|ах)?(?![а-яё])/iu.test(bare);
+}
+
 /**
  * Build analysis from DOCX: facts only when located in a paragraph.
  * Unconfirmed / missing → «нет данных», never invent volumes/prices.
  */
 export function analysisFromDocx(
   fileName: string,
-  parsed: DocxParse
+  parsed: DocxParse,
+  numbered?: NumberedDocxParagraph[] | null,
 ): DocxUploadAnalysis {
   const { paragraphs, plainText, sourceVersion } = parsed;
   const zonePara = findParagraph(paragraphs, /зон[аеы]\s*\d+/i);
@@ -376,9 +440,25 @@ export function analysisFromDocx(
       ? `${paragraph.text} ${next.text}`
       : paragraph.text;
     if (/\b(?:нет данных|не указано в документе|не найдено)\b/iu.test(text)) continue;
+    if (isTableOfContentsLine(text)) continue;
     clauseParagraphs.set(paragraph.index, text);
   }
-  for (const [index, text] of [...clauseParagraphs.entries()].slice(0, 30)) {
+  const conditions = contractFileName(fileName) && numbered?.length ? contractConditionLines(numbered) : [];
+  if (conditions.length) {
+    conditions.forEach((item, index) => {
+      const plain = paragraphs.find((paragraph) => item.sentence.length >= 12 && paragraph.text.includes(item.sentence.slice(0, 24)));
+      citations.push({
+        id: `c-docx-term-${index + 1}`,
+        text: item.line,
+        page: 1,
+        sourceFile: fileName,
+        ...(plain ? { paragraph: plain.index } : {}),
+        sourceVersion,
+        confidence: "heuristic",
+      });
+    });
+  }
+  for (const [index, text] of conditions.length ? [] : [...clauseParagraphs.entries()].slice(0, 30)) {
     citations.push({
       id: `c-docx-clause-${index}`,
       text: text.slice(0, 1200),
@@ -428,7 +508,7 @@ export function analysisFromDocx(
       id: `h-risk-${remark.text.slice(0, 12)}`,
       text: remark.text,
       reason: `${RISK_HELPER_DISCLAIMER} Источник: ${remark.sourceExcerpt.slice(0, 120)}`,
-      severity: remark.severity === "high" ? "critical" : "warning",
+      severity: conditions.length ? "warning" : remark.severity === "high" ? "critical" : "warning",
       page: 1,
     });
     if (para) {
@@ -453,18 +533,24 @@ export function analysisFromDocx(
     });
   }
 
-  const noteParts = [`Разбор DOCX: ${paragraphs.length} абз.`];
+  const noteParts: string[] = [];
+  if (conditions.length) {
+    noteParts.push(`Договор: ${paragraphs.length} абзацев, найдено ${conditions.length} существенных условий`);
+    for (const item of conditions) noteParts.push(item.line);
+  } else {
+    noteParts.push(`Разбор DOCX: ${paragraphs.length} абз.`);
+  }
   if (paragraphs.length === 0) noteParts.push("Нет данных: в DOCX не извлечён текст.");
   if (zone) noteParts.push(`Зона: ${zone}.`);
   if (volume) noteParts.push(`Объём: ${volume}.`);
   if (cost != null) noteParts.push(`Стоимость: ${cost} (из текста).`);
-  const keyClauses = [...clauseParagraphs.values()].slice(0, 5);
-  if (keyClauses.length) {
+  const keyClauses = [...clauseParagraphs.values()].filter((text) => !isTableOfContentsLine(text)).slice(0, 5);
+  if (!conditions.length && keyClauses.length) {
     noteParts.push(`Сроки и условия: ${keyClauses.map((text) => {
       const piece = clipAtSentence(text, 180).text.replace(/[;,\s]+$/u, "");
       return /[.!?]$/u.test(piece) ? piece : `${piece}.`;
     }).join(" ")}`);
-  } else if (termPara) {
+  } else if (!conditions.length && termPara && !isTableOfContentsLine(termPara.text)) {
     noteParts.push(`Условия (абз. ${termPara.index}): ${clipAtSentence(termPara.text, 200).text}`);
   }
   if (risks.remarks.length) {
@@ -481,11 +567,13 @@ export function analysisFromDocx(
     analyticalNote,
     citations,
     highlights,
-    status: highlights.some((h) => h.severity === "critical")
-      ? "trebuet_proverki"
-      : paragraphs.length > 0 && (zone || volume || cost != null || citations.length > 0 || risks.remarks.length > 0) && (!estimateDocument || (zone && volume && cost != null))
-        ? "gotovo"
-        : "trebuet_proverki",
+    status: conditions.length
+      ? "gotovo"
+      : highlights.some((h) => h.severity === "critical")
+        ? "trebuet_proverki"
+        : paragraphs.length > 0 && (zone || volume || cost != null || citations.length > 0 || risks.remarks.length > 0) && (!estimateDocument || (zone && volume && cost != null))
+          ? "gotovo"
+          : "trebuet_proverki",
     positions: [],
     analysis: {
       vendor: "",

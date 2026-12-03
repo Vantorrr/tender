@@ -5,6 +5,13 @@ import { Button } from "@/components/ui/button";
 import { deadlineView, gprUncrewedSummary, gprUnparkedMachinesSummary, shiftsForDeadline, type AccelerationLever } from "@/lib/commercial-packages";
 import type { GprSchedule } from "@/lib/types";
 
+/** Stages that have no counted duration. The heading count and the list are this same array. */
+export function stagesWithoutDuration<T extends { durationDays?: number | null; durationNote?: string | null; durationBasis?: string | null }>(
+  stages: T[],
+): T[] {
+  return stages.filter((stage) => !((stage.durationDays ?? 0) > 0) && Boolean(stage.durationNote || stage.durationBasis));
+}
+
 export function GprDeadlinePanel({
   schedule,
   onApply,
@@ -21,13 +28,25 @@ export function GprDeadlinePanel({
   const uncrewed = gprUncrewedSummary(schedule.stages);
   const unparked = gprUnparkedMachinesSummary(schedule.stages);
   if (!view.applicable && !uncrewed && !unparked) return null;
-  const tagged = schedule.stages.filter((stage) => stage.durationBasis);
+  const withDuration = schedule.stages.filter((stage) => (stage.durationDays ?? 0) > 0);
+  const withoutDuration = stagesWithoutDuration(schedule.stages);
   return (
     <section className="mb-4 rounded-xl border border-[var(--tk-line)] bg-white/90 p-4" data-testid="gpr-deadline">
       <h2 className="text-sm font-semibold">Срок ТЗ и выработка</h2>
       {view.applicable ? <p className="mt-1 text-sm" data-testid="gpr-deadline-message">{view.message}</p> : null}
+      <p className="mt-1 text-sm" data-testid="gpr-duration-count">Этапов с длительностью: {withDuration.length} из {schedule.stages.length}</p>
       {uncrewed ? <p className="mt-1 text-sm" data-testid="gpr-uncrewed">{uncrewed}</p> : null}
       {unparked ? <p className="mt-1 text-sm" data-testid="gpr-unparked">{unparked}</p> : null}
+      {withoutDuration.length ? (
+        <details className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2" data-testid="gpr-no-norm">
+          <summary className="cursor-pointer text-sm text-amber-900">Этапы без нормы ({withoutDuration.length})</summary>
+          <ul className="mt-2 space-y-1 text-xs text-amber-950">
+            {withoutDuration.map((stage) => (
+              <li key={stage.id}>{stage.workName ?? stage.name}. {stage.durationNote}</li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
       <div className="mt-3 flex flex-wrap gap-2">
         <Button
           type="button"
@@ -63,7 +82,7 @@ export function GprDeadlinePanel({
             </tr>
           </thead>
           <tbody>
-            {tagged.map((stage) => (
+            {withDuration.map((stage) => (
               <tr key={stage.id} className="border-t border-[var(--tk-line)]" data-testid={`gpr-output-row-${stage.id}`}>
                 <td className="py-1 pr-2 align-top">{stage.workName ?? stage.name}</td>
                 <td className="py-1 pr-2 align-top">{stage.durationDays != null && stage.durationDays > 0 ? `${trimDays(stage.durationDays)} сут.` : "не по выработке"}</td>
