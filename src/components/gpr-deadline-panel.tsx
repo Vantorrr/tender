@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { deadlineView, gprUncrewedSummary, shiftsForDeadline, type AccelerationLever } from "@/lib/commercial-packages";
+import { deadlineView, gprUncrewedSummary, gprUnparkedMachinesSummary, shiftsForDeadline, type AccelerationLever } from "@/lib/commercial-packages";
 import type { GprSchedule } from "@/lib/types";
 
 export function GprDeadlinePanel({
@@ -19,13 +19,15 @@ export function GprDeadlinePanel({
     shiftsPerDay: shiftsForDeadline(schedule.stages, schedule.calendar?.shiftsPerDay),
   });
   const uncrewed = gprUncrewedSummary(schedule.stages);
-  if (!view.applicable && !uncrewed) return null;
+  const unparked = gprUnparkedMachinesSummary(schedule.stages);
+  if (!view.applicable && !uncrewed && !unparked) return null;
   const tagged = schedule.stages.filter((stage) => stage.durationBasis);
   return (
     <section className="mb-4 rounded-xl border border-[var(--tk-line)] bg-white/90 p-4" data-testid="gpr-deadline">
       <h2 className="text-sm font-semibold">Срок ТЗ и выработка</h2>
       {view.applicable ? <p className="mt-1 text-sm" data-testid="gpr-deadline-message">{view.message}</p> : null}
       {uncrewed ? <p className="mt-1 text-sm" data-testid="gpr-uncrewed">{uncrewed}</p> : null}
+      {unparked ? <p className="mt-1 text-sm" data-testid="gpr-unparked">{unparked}</p> : null}
       <div className="mt-3 flex flex-wrap gap-2">
         <Button
           type="button"

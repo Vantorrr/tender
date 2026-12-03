@@ -48,6 +48,8 @@ import {
   shiftsForDeadline,
   stageTracksVolumeRow,
   gprUncrewedSummary,
+  gprUnparkedMachinesSummary,
+  crewDurationQuote,
   manualDraftRowsNote,
   type AccelerationLever,
 } from "@/lib/commercial-packages";
@@ -3008,6 +3010,8 @@ function commercialScheduleNotes(stages: GprStage[]): string[] {
   }
   const uncrewed = gprUncrewedSummary(stages);
   if (uncrewed) notes.push(uncrewed);
+  const unparked = gprUnparkedMachinesSummary(stages);
+  if (unparked) notes.push(unparked);
   return notes;
 }
 
@@ -3260,7 +3264,11 @@ function mergeGprManualEdits(fresh: GprStage[], previous: GprStage[]): GprStage[
     }
     const crewDiffers = (prev.crewSize ?? 0) > 0 && prev.crewSize !== next.crewSize;
     const typedCrew = Boolean(prev.crewSizeManual) || crewDiffers;
-    if (typedCrew && (prev.crewSize ?? 0) > 0) {
+    const machineNote = next.durationNote ?? "";
+    const machineStage = /маш\.-ч|Оценка при \d+ машин/u.test(machineNote);
+    if (machineStage && !prev.crewSizeManual) {
+      // An old automatic headcount is not a stated fleet. Leave the stage out of the total.
+    } else if (typedCrew && (prev.crewSize ?? 0) > 0) {
       next.crewSize = prev.crewSize;
       next.crewSizeManual = true;
       const normHours = (next.benchmarkSource ?? "").startsWith("Нормативные часы");
@@ -3268,9 +3276,15 @@ function mergeGprManualEdits(fresh: GprStage[], previous: GprStage[]): GprStage[
       const shiftHours = next.outputPerShift11h ?? 0;
       const shifts = next.durationShifts ?? 0;
       if (normHours && hours > 0 && shiftHours > 0 && shifts > 0) {
-        next.durationDays = Math.ceil(hours / ((prev.crewSize ?? 0) * shiftHours * shifts));
+        const unit = machineStage ? "маш.-ч" as const : "чел.-ч" as const;
+        const quoted = crewDurationQuote(hours, prev.crewSize ?? 0, shiftHours, shifts, unit);
+        next.durationDays = quoted.days;
         next.mechanismCount = prev.crewSize;
         next.durationBasis = "output_shift";
+        if ((next.durationNote ?? "").startsWith("Длительность = ceil") || machineStage) {
+          const rest = (next.durationNote ?? "").replace(/^Длительность = ceil\([\s\S]*? дн\./u, "").replace(/^Оценка при \d+ машине: \d+ дн\. \(допущение, подтвердить ПТО\)\. Срок не посчитан и в итог графика не входит\./u, "").trim();
+          next.durationNote = rest ? `${quoted.note} ${rest}` : quoted.note;
+        }
       }
     }
     const estimateOutput = (prev.benchmarkSource ?? "").startsWith("Оценка без источника") || prev.durationBasis === "site_daily";

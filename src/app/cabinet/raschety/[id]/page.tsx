@@ -2016,7 +2016,7 @@ export default function RaschetDetailPage() {
           Отклонения только по измеримым полям. Если причина не установлена —
           так и пишем.
         </p>
-        {compare.notes.length ? (
+        {!companyCostMissing && compare.notes.length ? (
           <ul className="mt-2 list-disc pl-5 text-sm text-amber-900">
             {compare.notes.map((n) => (
               <li key={n}>{n}</li>

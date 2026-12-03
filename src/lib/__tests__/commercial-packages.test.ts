@@ -14,7 +14,10 @@ import {
   matchSiteWorkKind,
   placeByDuration,
   placeStagePhases,
+  ASSUMED_MACHINE_FLEET_MAX_SHIFTS,
+  crewDurationQuote,
   gprUncrewedSummary,
+  gprUnparkedMachinesSummary,
   manualDraftRowsNote,
   planCommercialStage,
   shiftsForDeadline,
@@ -496,10 +499,80 @@ describe("commercial package duration", () => {
       lookups: [],
       gesnHoursHint: null,
     });
-    expect(operatorOnly.durationDays).toBe(Math.ceil(44 / (1 * 11 * 2)));
+    const shortQuote = crewDurationQuote(44, 1, 11, 2, "маш.-ч");
+    expect(operatorOnly.durationDays).toBe(shortQuote.days);
     expect(operatorOnly.mechanismCount).toBe(1);
+    expect(operatorOnly.note).toContain(shortQuote.note);
     expect(operatorOnly.note).toMatch(/Число машин 1, допущение, подтвердить ПТО/);
     expect(operatorOnly.benchmarkCrew).toEqual([]);
+    const trenchHours = 22600.43;
+    const stated = planCommercialStage({
+      workName: "Разработка грунта в траншеях с погрузкой в самосвалы",
+      unit: "м3",
+      volume: 1000,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      machineCount: 2,
+      customerHours: { labor: 0, machine: trenchHours, operator: 0 },
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    const statedQuote = crewDurationQuote(trenchHours, 2, 11, 2, "маш.-ч");
+    expect(statedQuote.days).toBe(514);
+    expect(stated.durationDays).toBe(statedQuote.days);
+    expect(stated.mechanismCount).toBe(2);
+    expect(stated.note).toContain(statedQuote.note);
+    expect(stated.note).not.toMatch(/\(1 ×/);
+    const assumed = planCommercialStage({
+      workName: "Разработка грунта в траншеях с погрузкой в самосвалы",
+      unit: "м3",
+      volume: 1000,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: { labor: 0, machine: trenchHours, operator: 0 },
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(assumed.durationDays).toBeNull();
+    expect(assumed.mechanismCount).toBeNull();
+    expect(assumed.note).toMatch(/Оценка при 1 машине: 1028 дн\./);
+    expect(assumed.note).toMatch(/не входит/);
+    expect(gprUnparkedMachinesSummary([{ durationNote: assumed.note, durationDays: null, formulaVolume: trenchHours }])).toMatch(/1 этап, 22\s?600,43 маш\.-ч/);
+    const limitHours = ASSUMED_MACHINE_FLEET_MAX_SHIFTS * 11;
+    const onLimit = planCommercialStage({
+      workName: "Работа экскаватора",
+      unit: "маш.-ч",
+      volume: 1,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: { labor: 0, machine: limitHours, operator: 0 },
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(onLimit.durationDays).toBe(crewDurationQuote(limitHours, 1, 11, 2, "маш.-ч").days);
+    const overLimit = planCommercialStage({
+      workName: "Работа экскаватора",
+      unit: "маш.-ч",
+      volume: 1,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: { labor: 0, machine: limitHours + 11, operator: 0 },
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(overLimit.durationDays).toBeNull();
+    const ugly = planCommercialStage({
+      workName: "Теплоизоляция покрытия",
+      unit: "м2",
+      volume: 20,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: { labor: 176.48000000000002, machine: 0 },
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(ugly.note).toMatch(/176\.48 чел\.-ч/);
+    expect(ugly.note).not.toMatch(/0000002/);
     expect(gprUncrewedSummary([{ durationNote: unknown.note, durationDays: null, laborHours: 80 }])).toMatch(/1 этап, 80 чел\.-ч/);
     const finishing = planCommercialStage({
       workName: "Прочие работы",

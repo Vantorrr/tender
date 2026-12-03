@@ -29,6 +29,37 @@ export const GPR_NORM_HOURS_SOURCE =
 export const CUSTOMER_GRAPH15_SOURCE =
   "Нормативные часы сметы заказчика, графа 15. Смена 11 ч, 2 смены. Срок ТЗ по строкам сметы не делится.";
 
+/**
+ * Machine hours with no stated fleet stay out of the GPR total, the same way a
+ * stage without a crew does. A stage that one machine would finish within this
+ * many shifts is short enough that assuming one machine cannot set the schedule,
+ * so that duration is kept. Six shifts is three days on the 2×11 profile.
+ * The bound is a rule of thumb, not a number taken from any estimate.
+ */
+export const ASSUMED_MACHINE_FLEET_MAX_SHIFTS = 6;
+
+export function formatMeasure(value: number): string {
+  return String(Math.round((value + Number.EPSILON) * 100) / 100);
+}
+
+/** One formula for the note and the stored length, so both use the same N. */
+export function crewDurationQuote(
+  hours: number,
+  heads: number,
+  shiftHours: number,
+  shifts: number,
+  unit: "маш.-ч" | "чел.-ч",
+): { days: number; note: string } {
+  const days = Math.ceil(hours / (heads * shiftHours * shifts));
+  const note = `Длительность = ceil(${formatMeasure(hours)} ${unit} / (${heads} × ${shiftHours} ч × ${shifts} смены)) = ${days} дн.`;
+  return { days, note };
+}
+
+export function assumedMachineEstimate(hours: number, shiftHours: number, shifts: number): string {
+  const days = Math.ceil(hours / (1 * shiftHours * shifts));
+  return `Оценка при 1 машине: ${days} дн. (допущение, подтвердить ПТО). Срок не посчитан и в итог графика не входит.`;
+}
+
 /** Stages whose trade was not recognized. Their hours stay out of the GPR total. */
 export function gprUncrewedSummary(stages: { durationNote?: string | null; durationDays?: number | null; laborHours?: number | null }[]): string | null {
   const bare = stages.filter((stage) => (stage.durationNote ?? "").includes("Нужна бригада") && !((stage.durationDays ?? 0) > 0));
@@ -40,6 +71,19 @@ export function gprUncrewedSummary(stages: { durationNote?: string | null; durat
   const mod100 = count % 100;
   const word = mod10 === 1 && mod100 !== 11 ? "этап" : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? "этапа" : "этапов";
   return `Без бригады: ${count} ${word}, ${shown} чел.-ч. Срок по ним не посчитан и в итог графика не входит.`;
+}
+
+/** Machine stages with no stated fleet. Their hours stay out of the GPR total. */
+export function gprUnparkedMachinesSummary(stages: { durationNote?: string | null; durationDays?: number | null; formulaVolume?: number | null }[]): string | null {
+  const bare = stages.filter((stage) => (stage.durationNote ?? "").includes("Оценка при") && (stage.durationNote ?? "").includes("не входит") && !((stage.durationDays ?? 0) > 0));
+  if (!bare.length) return null;
+  const hours = bare.reduce((sum, stage) => sum + (Number.isFinite(stage.formulaVolume) ? stage.formulaVolume! : 0), 0);
+  const shown = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(hours);
+  const count = bare.length;
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  const word = mod10 === 1 && mod100 !== 11 ? "этап" : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? "этапа" : "этапов";
+  return `Без парка машин: ${count} ${word}, ${shown} маш.-ч. Срок по ним не посчитан и в итог графика не входит.`;
 }
 
 /** Legacy hand-entered draft rows. They stay until a person deletes them. */
@@ -374,6 +418,8 @@ function planFromCustomerGraph(input: {
   operator: number;
   crewLines: BenchmarkCrewLine[];
   crewSize: number | null;
+  /** Set only when a person stated the fleet. A typical-crew excavator is not a fleet. */
+  machineCount: number | null;
   shiftHours: number;
   shifts: number;
   gesnHoursHint: number | null;
@@ -382,22 +428,26 @@ function planFromCustomerGraph(input: {
   const crew = input.crewSize != null && input.crewSize > 0 ? input.crewSize : laborCrewSize(input.crewLines);
   const mechanized = !(input.labor > 0) && (input.machine > 0 || input.operator > 0);
   const hours = input.labor > 0 ? input.labor : input.machine > 0 ? input.machine : input.operator;
-  const heads = mechanized ? 1 : crew;
-  const durationDays = hours > 0 && heads ? durationDaysFromCrewHours(hours, heads, input.shiftHours, input.shifts) : null;
+  const statedMachines = input.machineCount != null && input.machineCount > 0 ? input.machineCount : null;
+  const shortFleet = mechanized && hours > 0 && hours / input.shiftHours <= ASSUMED_MACHINE_FLEET_MAX_SHIFTS;
+  const heads = mechanized ? (statedMachines ?? (shortFleet ? 1 : null)) : crew;
+  const quoted = hours > 0 && heads ? crewDurationQuote(hours, heads, input.shiftHours, input.shifts, mechanized ? "маш.-ч" : "чел.-ч") : null;
+  const durationDays = quoted?.days ?? null;
   const note = [
-    durationDays != null ? `Длительность = ceil(${hours} ${mechanized ? "маш.-ч" : "чел.-ч"} / (${heads} × ${input.shiftHours} ч × ${input.shifts} смены)) = ${durationDays} дн.` : "",
+    quoted?.note ?? "",
     input.labor > 0 && (input.operator > 0 || input.machine > 0) ? "ЗТм к чел.-ч не прибавлены." : "",
-    mechanized ? "Число машин 1, допущение, подтвердить ПТО." : "",
+    mechanized && statedMachines == null && durationDays != null ? "Число машин 1, допущение, подтвердить ПТО." : "",
+    mechanized && durationDays == null && hours > 0 ? assumedMachineEstimate(hours, input.shiftHours, input.shifts) : "",
     !mechanized && hours > 0 && !heads ? "Нужна бригада: вид работ не распознан, численность не задана. Срок не посчитан и в итог графика не входит." : "",
     !input.crewSize && !mechanized && heads ? "Типовая бригада, допущение, подтвердить ПТО." : "",
     input.unitNote ?? "",
-    "Зима и север длительность не меняют. Производительность не пересчитана.",
+    hours > 0 ? "Зима и север длительность не меняют. Производительность не пересчитана." : "",
   ].filter(Boolean).join(" ");
   if (durationDays == null) {
     return {
       durationBasis: "unconfirmed",
       durationDays: null,
-      formulaVolume: input.labor > 0 ? input.labor : input.machine > 0 ? input.machine : null,
+      formulaVolume: hours > 0 ? hours : null,
       outputPerShift11h: input.shiftHours,
       dailyOutput: null,
       statedLinks: null,
@@ -440,6 +490,8 @@ export function planCommercialStage(input: {
   normHours?: number | null;
   /** Headcount from the estimate or a saved stage. Not invented. */
   crewSize?: number | null;
+  /** Fleet the user stated. A typical crew's excavator does not count. */
+  machineCount?: number | null;
   /** Present only when graph 15 was read. Zero means the cell was empty. */
   customerHours?: { labor: number; machine: number; operator?: number };
   lookups: ShiftOutputCandidate[];
@@ -463,7 +515,8 @@ export function planCommercialStage(input: {
       machine,
       operator,
       crewLines: mechanizedOnly ? [] : hoursCrew,
-      crewSize: input.crewSize ?? null,
+      crewSize: mechanizedOnly ? null : input.crewSize ?? null,
+      machineCount: input.machineCount ?? null,
       shiftHours: hoursPerShift,
       shifts,
       gesnHoursHint: input.gesnHoursHint,
@@ -643,6 +696,7 @@ export function applyLeverToStored<T extends {
   statedShifts?: number | null;
   mechanismCount?: number | null;
   durationShifts?: number | null;
+  durationNote?: string | null;
 }>(stage: T, lever: AccelerationLever): T {
   if (stage.durationBasis !== "output_shift" && stage.durationBasis !== "site_daily") return stage;
   const next = { ...stage };
@@ -653,6 +707,13 @@ export function applyLeverToStored<T extends {
     next.mechanismCount = (next.mechanismCount ?? next.statedLinks ?? 1) + 1;
   }
   next.durationDays = durationFromStored(next);
+  if ((next.durationNote ?? "").startsWith("Длительность = ceil") && (next.mechanismCount ?? 0) > 0 && (next.formulaVolume ?? 0) > 0) {
+    const unit = next.durationNote!.includes("маш.-ч") ? "маш.-ч" as const : "чел.-ч" as const;
+    const quoted = crewDurationQuote(next.formulaVolume!, next.mechanismCount!, next.outputPerShift11h ?? 11, next.durationShifts ?? 1, unit);
+    const rest = next.durationNote!.replace(/^Длительность = ceil\([\s\S]*? дн\./u, "").trim();
+    next.durationNote = rest ? `${quoted.note} ${rest}` : quoted.note;
+    next.durationDays = quoted.days;
+  }
   return next;
 }
 
