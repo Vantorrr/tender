@@ -29,6 +29,26 @@ export const GPR_NORM_HOURS_SOURCE =
 export const CUSTOMER_GRAPH15_SOURCE =
   "Нормативные часы сметы заказчика, графа 15. Смена 11 ч, 2 смены. Срок ТЗ по строкам сметы не делится.";
 
+/** Stages whose trade was not recognized. Their hours stay out of the GPR total. */
+export function gprUncrewedSummary(stages: { durationNote?: string | null; durationDays?: number | null; laborHours?: number | null }[]): string | null {
+  const bare = stages.filter((stage) => (stage.durationNote ?? "").includes("Нужна бригада") && !((stage.durationDays ?? 0) > 0));
+  if (!bare.length) return null;
+  const hours = bare.reduce((sum, stage) => sum + (Number.isFinite(stage.laborHours) ? stage.laborHours! : 0), 0);
+  const shown = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(hours);
+  const count = bare.length;
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  const word = mod10 === 1 && mod100 !== 11 ? "этап" : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? "этапа" : "этапов";
+  return `Без бригады: ${count} ${word}, ${shown} чел.-ч. Срок по ним не посчитан и в итог графика не входит.`;
+}
+
+/** Legacy hand-entered draft rows. They stay until a person deletes them. */
+export function manualDraftRowsNote(positions: { code: string }[]): string | null {
+  const found = ["LAB-1", "LAB-2"].filter((code) => positions.some((position) => position.code === code));
+  if (!found.length) return null;
+  return `Ручные строки ${found.join(" и ")} без нормы. Автоматически не удаляются: уберите их в расчёте вручную, если они не нужны.`;
+}
+
 export type DurationBasis = "output_shift" | "site_daily" | "unconfirmed";
 export type SiteWorkKind = "orch" | "pipe" | "drilling" | "extension";
 
@@ -218,17 +238,29 @@ function heuristicDaily(name: string, unit: string | null): { perDay: number; no
   return rules.find((rule) => rule.test.test(text)) ?? null;
 }
 
-function directoryCrewForCustomerHours(name: string): BenchmarkCrewLine[] {
-  if (matchSiteWorkKind(name) === "pipe") return directoryCrew("pipe");
-  const text = foldNormSearch(name);
-  if (/заземл|кабел/u.test(text)) return directoryCrew("cable");
+function hasFer(code: string, chapter: string, machine = false): boolean {
+  const mark = foldNormSearch(code).replace(/\s+/g, "");
+  const head = machine ? "(?:ферм|фером|фириерм)" : "(?:фер|фириер)";
+  if (!new RegExp(`${head}${chapter}(?!\\d)`).test(mark)) return false;
+  return machine || !/(?:ферм|фером|фириерм)/.test(mark);
+}
+
+function directoryCrewForCustomerHours(name: string, code = ""): BenchmarkCrewLine[] {
+  const text = foldNormSearch(`${code} ${name}`);
+  if (/изоляц/.test(text) || hasFer(code, "26") || hasFer(code, "12")) return directoryCrew("insulation");
+  if (/трубопровод|монтаж труб|демонтаж труб|укладк\p{L}*\s+труб/u.test(text) || matchSiteWorkKind(name) === "pipe") return directoryCrew("pipe");
+  if (/заземл|кабел|электромонтаж/.test(text) || hasFer(code, "08", true)) return directoryCrew("cable");
+  if (/сварк/.test(text) && !/труб/.test(text)) return directoryCrew("welding");
+  if (/благоустр|озелен|газон/.test(text) || hasFer(code, "47")) return directoryCrew("landscape");
+  if (/отделк|штукатур|маляр|облицов/.test(text) || hasFer(code, "15")) return directoryCrew("finishing");
+  if (/демонтаж/.test(text) || hasFer(code, "46")) return directoryCrew("demolition");
   const type = workTypeHint(name);
-  if (type === "earth" || type === "backfill") return directoryCrew("earth");
+  if (type === "earth" || type === "backfill" || hasFer(code, "01")) return directoryCrew("earth");
   if (type === "drilling") return directoryCrew("drilling");
-  if (type === "concrete" || type === "rebar" || type === "formwork") return directoryCrew("concrete");
+  if (type === "concrete" || type === "rebar" || type === "formwork" || hasFer(code, "06")) return directoryCrew("concrete");
   if (type === "install") return directoryCrew("install");
-  if (/фундамент/u.test(text)) return directoryCrew("foundation");
-  if (type === "piles" && /щебен|пес(?:ок|к)|геомат|основан/u.test(text)) return directoryCrew("earth");
+  if (/фундамент/.test(text)) return directoryCrew("foundation");
+  if (type === "piles" && /щебен|пес(?:ок|к)|геомат|основан/.test(text)) return directoryCrew("earth");
   return [];
 }
 
@@ -307,7 +339,7 @@ function planFromNormHours(input: {
       benchmarkSource: GPR_NORM_HOURS_SOURCE,
       benchmarkCrew: input.crew,
       gesnHoursHint: input.gesnHoursHint,
-      note: "Нужна бригада: в смете есть чел.-ч, но численность не задана в ТЗ, справочнике или на этапе. Длительность не назначается наугад.",
+      note: "Нужна бригада: вид работ не распознан, численность не задана. Срок не посчитан и в итог графика не входит.",
     };
   }
   const durationDays = durationDaysFromCrewHours(hours, crewSize, shiftHours, shifts);
@@ -335,11 +367,6 @@ function durationDaysFromCrewHours(hours: number, heads: number, shiftHours: num
   return Math.ceil(hours / (heads * shiftHours * shifts));
 }
 
-function equipmentCount(crew: BenchmarkCrewLine[]): number | null {
-  const counts = crew.filter((line) => line.kind === "equipment" && line.count > 0).map((line) => line.count);
-  return counts.length ? Math.max(...counts) : null;
-}
-
 /** Graph-15 hours. ЗТм is stored apart and is not added to worker hours. */
 function planFromCustomerGraph(input: {
   labor: number;
@@ -353,18 +380,16 @@ function planFromCustomerGraph(input: {
   unitNote: string | null;
 }): CommercialStagePlan {
   const crew = input.crewSize != null && input.crewSize > 0 ? input.crewSize : laborCrewSize(input.crewLines);
-  const machines = equipmentCount(input.crewLines);
-  const mechanized = !(input.labor > 0) && input.machine > 0;
-  const hours = mechanized ? input.machine : input.labor;
-  const heads = mechanized ? machines : crew;
+  const mechanized = !(input.labor > 0) && (input.machine > 0 || input.operator > 0);
+  const hours = input.labor > 0 ? input.labor : input.machine > 0 ? input.machine : input.operator;
+  const heads = mechanized ? 1 : crew;
   const durationDays = hours > 0 && heads ? durationDaysFromCrewHours(hours, heads, input.shiftHours, input.shifts) : null;
   const note = [
     durationDays != null ? `Длительность = ceil(${hours} ${mechanized ? "маш.-ч" : "чел.-ч"} / (${heads} × ${input.shiftHours} ч × ${input.shifts} смены)) = ${durationDays} дн.` : "",
     input.labor > 0 && (input.operator > 0 || input.machine > 0) ? "ЗТм к чел.-ч не прибавлены." : "",
-    mechanized && !heads ? "Нужно число машин: маш.-ч ЭМ есть, длительность не считается по часам машинистов." : "",
-    !mechanized && hours > 0 && !heads ? "Нужна бригада: численность в смете не задана и в справочнике бригады нет." : "",
-    !(input.labor > 0) && !(input.machine > 0) && input.operator > 0 ? "В графе 15 часы машинистов (ЗТм). Длительность по ним не считается: нужны маш.-ч эксплуатации машин и число машин." : "",
-    !input.crewSize && heads ? "Типовая бригада, допущение, подтвердить ПТО." : "",
+    mechanized ? "Число машин 1, допущение, подтвердить ПТО." : "",
+    !mechanized && hours > 0 && !heads ? "Нужна бригада: вид работ не распознан, численность не задана. Срок не посчитан и в итог графика не входит." : "",
+    !input.crewSize && !mechanized && heads ? "Типовая бригада, допущение, подтвердить ПТО." : "",
     input.unitNote ?? "",
     "Зима и север длительность не меняют. Производительность не пересчитана.",
   ].filter(Boolean).join(" ");
@@ -390,7 +415,7 @@ function planFromCustomerGraph(input: {
   return {
     durationBasis: "output_shift",
     durationDays,
-    formulaVolume: input.labor > 0 ? input.labor : input.machine,
+    formulaVolume: hours,
     outputPerShift11h: input.shiftHours,
     dailyOutput: null,
     statedLinks: 1,
@@ -406,6 +431,7 @@ function planFromCustomerGraph(input: {
 
 export function planCommercialStage(input: {
   workName: string;
+  workCode?: string | null;
   unit: string | null;
   volume: number | null;
   shiftsPerDay: number;
@@ -425,14 +451,18 @@ export function planCommercialStage(input: {
   const sitePreview = kind ? sitePlan(kind, input.workName, input.unit, input.volume, input.gesnHoursHint) : null;
   const hoursCrew = sitePreview?.benchmarkCrew?.length
     ? sitePreview.benchmarkCrew
-    : directoryCrewForCustomerHours(input.workName);
+    : directoryCrewForCustomerHours(input.workName, input.workCode ?? "");
   if (input.customerHours) {
     const unitNote = sitePreview?.note?.startsWith("Единицы не совпадают") ? sitePreview.note : null;
+    const labor = input.customerHours.labor;
+    const machine = input.customerHours.machine;
+    const operator = input.customerHours.operator ?? 0;
+    const mechanizedOnly = !(labor > 0) && (machine > 0 || operator > 0);
     return planFromCustomerGraph({
-      labor: input.customerHours.labor,
-      machine: input.customerHours.machine,
-      operator: input.customerHours.operator ?? 0,
-      crewLines: hoursCrew,
+      labor,
+      machine,
+      operator,
+      crewLines: mechanizedOnly ? [] : hoursCrew,
       crewSize: input.crewSize ?? null,
       shiftHours: hoursPerShift,
       shifts,

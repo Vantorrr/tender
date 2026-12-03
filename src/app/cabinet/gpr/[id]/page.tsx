@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { api, downloadUrl } from "@/lib/api";
 import { GPR_LINKED_ROW_PX, PlanFactGantt } from "@/components/plan-fact-gantt";
 import { GprDeadlinePanel } from "@/components/gpr-deadline-panel";
+import { manualDraftRowsNote } from "@/lib/commercial-packages";
 import { GprResourceTree } from "@/components/gpr-resource-tree";
 import { collectCalendarWarnings } from "@/lib/calendar-availability";
 import { bucketsFromPositions, missingRatesInBucket } from "@/lib/cost-engine";
@@ -395,12 +396,20 @@ export default function GprDetailPage() {
         </div>
       ) : null}
 
-      {(schedule.assumptions?.length ?? 0) > 0 ? (
+      {(() => {
+        const manualRows = manualDraftRowsNote(calc?.positions ?? []);
+        const stored = schedule.assumptions ?? [];
+        const assumptions = manualRows && !stored.some((item) => item.includes("LAB-1") || item.includes("LAB-2"))
+          ? [...stored, manualRows]
+          : stored;
+        if (!assumptions.length) return null;
+        return (
         <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950" data-testid="gpr-assumptions">
           <p className="font-semibold">Черновик требует подтверждения</p>
-          <ul className="mt-1 list-disc space-y-1 pl-5">{schedule.assumptions!.map((assumption) => <li key={assumption}>{assumption}</li>)}</ul>
+          <ul className="mt-1 list-disc space-y-1 pl-5">{assumptions.map((assumption) => <li key={assumption}>{assumption}</li>)}</ul>
         </div>
-      ) : null}
+        );
+      })()}
 
       <GprDeadlinePanel
         schedule={schedule}

@@ -47,6 +47,8 @@ import {
   formulaAfterVolumeChange,
   shiftsForDeadline,
   stageTracksVolumeRow,
+  gprUncrewedSummary,
+  manualDraftRowsNote,
   type AccelerationLever,
 } from "@/lib/commercial-packages";
 import { listShiftOutputCandidates } from "@/server/client-norms";
@@ -3004,6 +3006,8 @@ function commercialScheduleNotes(stages: GprStage[]): string[] {
   if (stages.some((stage) => (stage.benchmarkSource ?? "").includes("графа 15"))) {
     notes.push("Зима и северная надбавка длительность не меняют. Производительность не пересчитана.");
   }
+  const uncrewed = gprUncrewedSummary(stages);
+  if (uncrewed) notes.push(uncrewed);
   return notes;
 }
 
@@ -3175,7 +3179,7 @@ export function createProcurementSchedule(
       if (opts?.replaceUntagged && calendar) existing.calendar = calendar;
       else if (!existing.calendar && calendar) existing.calendar = calendar;
       existing.assumptions = withMissingDatesNote(
-        [...commercialScheduleNotes(derived), estimateStageBalance(draft?.positions ?? [], derived)],
+        [...commercialScheduleNotes(derived), estimateStageBalance(draft?.positions ?? [], derived), manualDraftRowsNote(draft?.positions ?? [])].filter((note): note is string => Boolean(note)),
         Boolean(period),
       );
       existing.scheduleLogic = "sections-fs-crew";
@@ -3225,7 +3229,7 @@ export function createProcurementSchedule(
       ...(calendar ? { calendar } : {}),
       ...(period ? { deadline: period } : {}),
       assumptions: withMissingDatesNote(derived.length
-        ? [...commercialScheduleNotes(derived), estimateStageBalance(draft?.positions ?? [], derived)]
+        ? [...commercialScheduleNotes(derived), estimateStageBalance(draft?.positions ?? [], derived), manualDraftRowsNote(draft?.positions ?? [])].filter((note): note is string => Boolean(note))
         : [
             "Начальные даты — заготовка на один день. Срок ТЗ по строкам сметы не делится.",
             "Длительность появится, когда в смете есть объём и норма выработки (ОРЧ, труба, бурение, справочники смен).",

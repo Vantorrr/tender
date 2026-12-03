@@ -14,6 +14,8 @@ import {
   matchSiteWorkKind,
   placeByDuration,
   placeStagePhases,
+  gprUncrewedSummary,
+  manualDraftRowsNote,
   planCommercialStage,
   shiftsForDeadline,
   stageTracksVolumeRow,
@@ -469,6 +471,73 @@ describe("commercial package duration", () => {
     });
     expect(unknown.durationDays).toBeNull();
     expect(unknown.note).toMatch(/Нужна бригада/);
+    expect(unknown.note).toMatch(/не входит/);
+    const insulation = planCommercialStage({
+      workName: "Теплоизоляция покрытия",
+      unit: "м2",
+      volume: 20,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: { labor: 90, machine: 0 },
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(insulation.durationDays).toBe(Math.ceil(90 / (4 * 11 * 2)));
+    expect(insulation.benchmarkCrew.find((line) => line.role === "Изолировщики")?.count).toBe(4);
+    expect(insulation.note).toMatch(/Типовая бригада, допущение, подтвердить ПТО/);
+    const operatorOnly = planCommercialStage({
+      workName: "Работа экскаватора",
+      workCode: "ФЕР01-01-001",
+      unit: "маш.-ч",
+      volume: 10,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: { labor: 0, machine: 0, operator: 44 },
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(operatorOnly.durationDays).toBe(Math.ceil(44 / (1 * 11 * 2)));
+    expect(operatorOnly.mechanismCount).toBe(1);
+    expect(operatorOnly.note).toMatch(/Число машин 1, допущение, подтвердить ПТО/);
+    expect(operatorOnly.benchmarkCrew).toEqual([]);
+    expect(gprUncrewedSummary([{ durationNote: unknown.note, durationDays: null, laborHours: 80 }])).toMatch(/1 этап, 80 чел\.-ч/);
+    const finishing = planCommercialStage({
+      workName: "Прочие работы",
+      workCode: "ФЕР15-01-001",
+      unit: "м2",
+      volume: 10,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: { labor: 44, machine: 0 },
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(finishing.durationDays).toBe(Math.ceil(44 / (4 * 11 * 2)));
+    expect(finishing.benchmarkCrew.find((line) => line.role === "Отделочники")?.count).toBe(4);
+    const demolition = planCommercialStage({
+      workName: "Демонтаж покрытия",
+      unit: "м2",
+      volume: 10,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: { labor: 44, machine: 0 },
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(demolition.benchmarkCrew.find((line) => line.role === "Демонтажники")?.count).toBe(4);
+    const pipeRemoval = planCommercialStage({
+      workName: "Демонтаж трубопровода",
+      unit: "м",
+      volume: 10,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: { labor: 220, machine: 0 },
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    expect(pipeRemoval.durationDays).toBe(Math.ceil(220 / (10 * 11 * 2)));
+    expect(manualDraftRowsNote([{ code: "LAB-1" }, { code: "LAB-2" }, { code: "ФЕР01" }])).toMatch(/LAB-1 и LAB-2/);
+    expect(manualDraftRowsNote([{ code: "ФЕР01" }])).toBeNull();
     const hours = { labor: 88, machine: 0 };
     const cable = planCommercialStage({
       workName: "Прокладка кабеля в траншее",

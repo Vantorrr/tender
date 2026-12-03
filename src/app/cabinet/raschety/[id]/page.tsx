@@ -2065,8 +2065,9 @@ export default function RaschetDetailPage() {
           </div>
         ) : null}
         {companyCostMissing ? (
-          <p className="mt-3 text-sm" data-testid="compare-no-own-cost">Нет собственной себестоимости для сравнения</p>
+          <p className="mt-3 text-sm" data-testid="compare-no-own-cost">Нет собственных расценок: сравнение недоступно</p>
         ) : (
+        <>
         <div className="mt-3 grid gap-2 text-sm sm:grid-cols-3">
           <div>
             Работы заказчика:{" "}
@@ -2086,8 +2087,7 @@ export default function RaschetDetailPage() {
               ? formatMoney(compare.totals.deltaTotal)
               : "нет данных"}
           </div>
-        </div>
-        )}
+          </div>
         <p className="mt-2 text-xs text-[var(--tk-muted)]">
           Строк: {compare.rows.length} · требуют проверки: {compare.rows.filter((row) => row.status === "diff" || row.status === "only_original" || row.status === "only_draft").length} · неполные данные: {compare.rows.filter((row) => row.status === "incomplete").length}
         </p>
@@ -2188,6 +2188,8 @@ export default function RaschetDetailPage() {
             </TableBody>
           </Table>
         </div>
+        </>
+        )}
       </section>
 
       <section className="mt-6 rounded-xl border border-[var(--tk-line)] bg-white/80 p-5" data-testid="calculation-assumptions">
