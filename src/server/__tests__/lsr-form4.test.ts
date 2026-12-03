@@ -185,11 +185,12 @@ describe("form 4 local estimate", () => {
       resourceKind: "material",
     });
     expect(report.positions.find((row) => row.name.startsWith("Интернет-ресурс"))).toMatchObject({
-      code: "О",
+      code: "Интернет-ресурс поставщика",
       quantity: 2,
       unit: "шт",
       resourceKind: "other",
     });
+    expect(report.positions.filter((row) => row.code === "О")).toHaveLength(0);
     expect(report.positions.find((row) => row.code === "ФирЕРм46-02-001")).toMatchObject({
       name: "Демонтаж/опоры",
       quantity: 40,
@@ -369,9 +370,9 @@ describe("form 4 local estimate", () => {
     put(ws, 1, [[1, "Форма 4я"], [2, "ЛОКАЛЬНАЯ СМЕТА № 8"]]);
     put(ws, 3, [[2, "Шифр"], [3, "Объем"], [11, "Количество"]]);
     put(ws, 4, Array.from({ length: 15 }, (_, index) => [index + 1, index + 1] as [number, number]));
-    put(ws, 6, [[1, 1], [2, "ФЕР01-01-001"]]);
-    put(ws, 7, [[2, "Разработка грунта"], [3, "12,5 100 м3"], [12, 7_890_000]]);
-    put(ws, 8, [[2, "ФССЦ-101-0001"], [3, "10"], [12, 840_000]]);
+    put(ws, 6, [[1, 1], [2, "ФЕР01-01-001"], [12, 7_890_000]]);
+    put(ws, 7, [[2, "Разработка грунта"], [3, "12,5 100 м3"]]);
+    put(ws, 8, [[1, 4], [2, "ФССЦ-101-0001"], [3, "10"], [12, 840_000]]);
     put(ws, 9, [[2, "Песок"], [3, "м3"]]);
     put(ws, 10, [[1, "2а"], [2, "ФЕР 01-01-020"], [3, "2"], [12, 490_000]]);
     put(ws, 11, [[2, "Устройство основания"], [3, "10 м"]]);
@@ -414,30 +415,97 @@ describe("form 4 local estimate", () => {
     expect(text).toMatch(/ЭМ/);
     expect(text).toMatch(/материалы/);
     expect(text).toMatch(/Сумма разбивки сходится/);
+    expect(customerOrientationText({
+      direct: 100, laborPay: null, machines: null, materials: null,
+      overhead: 10, profit: 5, limited: 3, grand: 118,
+    }, null)).toMatch(/Сумма разбивки сходится/);
+    expect(customerOrientationText({
+      direct: null, laborPay: null, machines: null, materials: null,
+      overhead: 10, profit: 5, limited: 3, grand: 118,
+    }, null)).not.toMatch(/расхождение/);
   });
 
-  it("keeps machinist hours out of the worker total and times the machine from equipment hours", async () => {
+  it("does not treat the norm unit 100 м3 as the quantity when the cipher cell is empty", async () => {
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet("ЛСР");
-    put(ws, 1, [[1, "Форма 4я"], [2, "ЛОКАЛЬНАЯ СМЕТА № 9"]]);
-    put(ws, 3, [[2, "Шифр"], [3, "Объем"]]);
+    put(ws, 1, [[1, "Форма 4я"], [2, "ЛОКАЛЬНАЯ СМЕТА № 10"]]);
+    put(ws, 3, [[2, "Шифр"], [3, "Объем"], [11, "Количество"]]);
     put(ws, 4, Array.from({ length: 15 }, (_, index) => [index + 1, index + 1] as [number, number]));
-    put(ws, 6, [[1, 1], [2, "ФЕР01-01-001"], [3, "5"], [12, 5_000_000], [15, 22424]]);
-    put(ws, 7, [[2, "Разработка грунта в траншеях"], [3, "1000 м3"]]);
-    put(ws, 8, [[2, "Затраты труда машинистов"]]);
-    put(ws, 9, [[2, "Эксплуатация машин"], [3, "400 маш.-ч"]]);
-    put(ws, 10, [[1, 2], [2, "ФЕР01-02-001"], [3, "1"], [12, 100_000]]);
-    put(ws, 11, [[2, "Устройство лотка"], [3, "м"]]);
-    put(ws, 12, [[2, "Затраты труда рабочих"], [15, 7970]]);
-    put(ws, 13, [[2, "Итого"], [12, 5_100_000]]);
-    put(ws, 14, [[2, "В том числе:"]]);
-    put(ws, 15, [[2, "ВСЕГО по смете"], [12, 5_100_000], [15, 7970]]);
+    put(ws, 6, [[1, 1], [2, "ФЕР01-01-001"], [11, 3.5], [12, 3500]]);
+    put(ws, 7, [[2, "Разработка грунта"], [3, "100 м3"]]);
     const report = await inspectLsrWorkbook(Buffer.from(await wb.xlsx.writeBuffer()));
-    const earth = report.positions.find((row) => row.name.includes("траншеях"));
-    expect(earth?.laborHours).toBeUndefined();
-    expect(earth).toMatchObject({ operatorHours: 22424, machineHours: 400 });
-    expect(report.laborHourSum).toBe(7970);
-    expect(report.comparison).toMatch(/расхождение 0/);
+    expect(report.positions).toHaveLength(1);
+    expect(report.positions[0]).toMatchObject({
+      name: "Разработка грунта",
+      normQuantity: 3.5,
+      normUnit: "100 м3",
+      quantity: 350,
+      unit: "м3",
+      currentTotal: 3500,
+    });
+  });
+
+  it("reads the customer row shapes: footer references, machine hours and a long concrete unit", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("ЛСР");
+    put(ws, 1, [[1, "Форма 4я"], [2, "ЛОКАЛЬНАЯ СМЕТА № 11"]]);
+    put(ws, 3, [[2, "Шифр и номер позиции норматива"], [3, "Объем"], [15, "Затраты труда рабочих / машинистов"]]);
+    put(ws, 4, Array.from({ length: 15 }, (_, index) => [index + 1, index + 1] as [number, number]));
+    const concreteUnit = "100 м3 бетона, бутобетона и железобетона в деле";
+    put(ws, 6, [[1, 16], [2, "ФирЕР06-01-001-01"], [3, "0,05"], [4, 20278.19], [5, 11733.54], [12, 9038], [15, 10.35]]);
+    put(ws, 7, [[2, "Работа Г"], [3, concreteUnit], [12, 4300], [15, 1.04]]);
+    put(ws, 8, [[2, "обоснование коэффициента"]]);
+    put(ws, 9, [[2, "Накладные расходы 146%"], [12, 5000]]);
+    put(ws, 10, [[2, "Сметная прибыль 15%"], [12, 2865]]);
+    put(ws, 11, [[2, "Всего с НР и СП"], [12, 16903]]);
+    put(ws, 12, [[1, 18], [2, "ФирЕР06-01-005-06"], [3, "0,524 (26,2*2) / 100"], [12, 266061], [15, 168.05]]);
+    put(ws, 13, [[2, "Работа Е"], [3, "100 м3 бетона и железобетона в деле"], [12, 75647], [15, 11.53]]);
+    put(ws, 14, [[2, "Всего с НР и СП"], [12, 397578]]);
+    put(ws, 15, [[1, 197], [2, "ФирЕР06-01-024-03"], [3, "0,61 61 / 100"], [12, 1270069], [15, 737.86]]);
+    put(ws, 16, [[2, "Работа Ж"], [3, concreteUnit], [12, 349124], [15, 29.17]]);
+    put(ws, 17, [[1, 3], [2, "ФирЕР01-01-016-02"], [3, "3,73736 3737,36 / 1000"], [12, 20000], [15, 15.69]]);
+    put(ws, 18, [[2, "Работа В"], [3, "1000 м3 грунта"], [4, 76.1], [5, 147.14], [15, 17.41]]);
+    put(ws, 19, [[1, 111], [2, "ФирЕР01-01-022-15"], [3, "403,035 415,5*0,97"], [4, 22426.16], [5, 22426.16], [12, 65_343_917]]);
+    put(ws, 20, [[2, "Разработка грунта в траншеях"], [3, "1000 м3 грунта"], [15, 22423.66]]);
+    put(ws, 21, [[2, "обоснование коэффициента"]]);
+    put(ws, 22, [[2, "Накладные расходы 133%"]]);
+    put(ws, 23, [[2, "Сметная прибыль 12%"]]);
+    put(ws, 24, [[2, "Всего с НР и СП"], [12, 83_699_924]]);
+    put(ws, 25, [[1, 200], [2, "Интернет-ресурс поставщика"], [3, "2"], [12, 5000]]);
+    put(ws, 26, [[3, "шт"]]);
+    put(ws, 27, [[2, "ФирСЦ-01-001"], [3, "-0,2"], [12, -100]]);
+    const direct = 9038 + 266061 + 1270069 + 20000 + 65_343_917 + 5000;
+    put(ws, 40, [[2, "Итого прямые затраты по смете в текущих ценах"], [12, direct], [15, "18064,9 36617,56"]]);
+    put(ws, 41, [[2, "Итого прямые затраты по смете с учетом коэффициентов к итогам"], [12, direct]]);
+    put(ws, 42, [[2, "В том числе, справочно:"]]);
+    put(ws, 43, [[2, "111% ФОТ (от 19780668) (Поз. 1, 11, 21, 23, 26)"], [3, "111% ФОТ (от 19780668) (Поз. 1, 11, 21, 23, 26)"], [12, 21956542]]);
+    put(ws, 44, [[2, "125% ФОТ (от 488610) (Поз. 2, 12)"], [12, 610763]]);
+    put(ws, 45, [[2, "Накладные расходы"], [12, 400]]);
+    put(ws, 46, [[2, "Сметная прибыль"], [12, 50]]);
+    put(ws, 47, [[2, "ВЗиС"], [12, 20]]);
+    put(ws, 48, [[2, "ВСЕГО по смете"], [12, direct + 470], [15, "931,95 22483"]]);
+    const report = await inspectLsrWorkbook(Buffer.from(await wb.xlsx.writeBuffer()));
+    const names = report.positions.map((row) => row.code);
+    expect(names).toEqual([
+      "ФирЕР06-01-001-01",
+      "ФирЕР06-01-005-06",
+      "ФирЕР06-01-024-03",
+      "ФирЕР01-01-016-02",
+      "ФирЕР01-01-022-15",
+      "Интернет-ресурс поставщика",
+    ]);
+    expect(report.positions[0]).toMatchObject({ quantity: 5, currentTotal: 9038, laborHours: 10.35, operatorHours: 1.04 });
+    expect(report.positions[1]).toMatchObject({ normQuantity: 0.524, quantity: 52.4, currentTotal: 266061, laborHours: 168.05, operatorHours: 11.53 });
+    expect(report.positions[2]).toMatchObject({ normQuantity: 0.61, quantity: 61, currentTotal: 1270069, laborHours: 737.86, operatorHours: 29.17 });
+    expect(report.positions[3]).toMatchObject({ quantity: 3737.36, laborHours: 15.69, operatorHours: 17.41, currentTotal: 20000 });
+    const machine = report.positions[4];
+    expect(machine?.laborHours).toBeUndefined();
+    expect(machine).toMatchObject({ operatorHours: 22423.66, quantity: 403035, currentTotal: 65_343_917 });
+    expect(report.positions.some((row) => row.quantity === 100 || row.currentTotal === 75647 || row.currentTotal === 21956542)).toBe(false);
+    expect(report.positions.some((row) => row.code === "О" || /фот|справочно|фирСЦ/iu.test(row.code))).toBe(false);
+    expect(report.laborHourSum).toBeCloseTo(10.35 + 168.05 + 737.86 + 15.69, 2);
+    expect(report.comparison).toMatch(/расхождение сверки 0/);
+    expect(report.comparison).toMatch(/строка ВСЕГО 931.95/);
     const stages = buildStagesFromEstimatePositions(report.positions.map((position, index) => ({
       id: `p-${index + 1}`,
       code: position.code,
@@ -454,10 +522,10 @@ describe("form 4 local estimate", () => {
     })), "2026-12-03T00:00:00.000Z", null, {
       weekendDays: [], shiftsPerDay: 2, hoursPerShift: 11, lookups: [],
     });
-    const earthStage = stages.find((stage) => stage.name.includes("траншеях"));
-    expect(earthStage?.durationDays).toBe(Math.ceil(400 / (1 * 11 * 2)));
-    expect(earthStage?.durationNote).toMatch(/маш\.-ч/);
-    expect(earthStage?.durationNote ?? "").not.toMatch(/22424/);
+    const trench = stages.find((stage) => stage.name.includes("траншеях"));
+    expect(trench?.durationDays ?? 0).toBe(0);
+    expect(trench?.durationNote).toMatch(/ЗТм/);
+    expect(trench?.durationNote ?? "").not.toMatch(/514|22423/);
   });
 
   it("keeps a grouped volume and a name that only starts like a cipher", async () => {
