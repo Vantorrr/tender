@@ -367,9 +367,10 @@ export function updateUser(
   id: string,
   patch: Partial<User>
 ) {
-  return mutateAppData((data) => {
-    const actor = actorUser(data, actorId);
-    const target = data.users.find((u) => u.id === id);
+  let passwordChanged = false;
+  const data = mutateAppData((current) => {
+    const actor = actorUser(current, actorId);
+    const target = current.users.find((u) => u.id === id);
     if (!target) throw new Error("Пользователь не найден");
     assertCanManageTarget(actor, target);
     const nextPatch = { ...patch };
@@ -381,18 +382,23 @@ export function updateUser(
     delete nextPatch.orgId;
     delete nextPatch.createdAt;
     if (typeof nextPatch.password === "string" && nextPatch.password) {
+      passwordChanged = true;
       nextPatch.password = nextPatch.password.includes(":")
         ? nextPatch.password
         : hashPassword(nextPatch.password);
     } else {
       delete nextPatch.password;
     }
-    data.users = data.users.map((u) =>
+    current.users = current.users.map((u) =>
       u.id === id ? { ...u, ...nextPatch } : u
     );
-    audit(data, actorId, "update", "user", id, "Обновление пользователя");
-    return data;
+    audit(current, actorId, "update", "user", id, passwordChanged ? "Смена пароля" : "Обновление пользователя");
+    return current;
   });
+  if (passwordChanged) {
+    getDb().prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
+  }
+  return data;
 }
 
 export function setUserRole(

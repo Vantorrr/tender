@@ -1,9 +1,9 @@
 import type { User } from "@/lib/types";
 
 /**
- * A fresh production database must not be born with the published demo password
- * or the published superadmin key. An already hashed account is left untouched:
- * the owner changes that password in the cabinet.
+ * A fresh production database must not be born with any published demo password
+ * or secret key. Only an already hashed account is kept as stored. A plaintext
+ * superadmin is created only when SUPERADMIN_PASSWORD is set.
  */
 export function usersForSeed(
   users: User[],
@@ -14,9 +14,8 @@ export function usersForSeed(
   const superPassword = (env.superPassword ?? process.env.SUPERADMIN_PASSWORD ?? "").trim();
   const superKey = (env.superKey ?? process.env.SUPERADMIN_SECRET_KEY ?? "").trim();
   return users.flatMap((user) => {
-    if (user.role !== "superadmin") return [user];
     if (user.password?.includes(":")) return [user];
-    if (superPassword.length < 8) return [];
+    if (user.role !== "superadmin" || superPassword.length < 8) return [];
     const next: User = { ...user, password: superPassword };
     if (superKey.length >= 8) next.secretKey = superKey;
     else delete next.secretKey;

@@ -5,6 +5,8 @@ import { smetaDiscrepancies } from "@/lib/smeta-match";
 import { usersForSeed } from "@/server/seed-guard";
 import { parseContractRisksDetailed } from "@/server/contract-risk";
 import { buildAnalyticalNotePdf, buildSmetaExportXlsx, parseSmetaXlsx } from "@/server/export";
+import { createSession, getUserIdByToken } from "@/server/auth";
+import { updateUser } from "@/server/repo";
 import { ensureReady, readAppData } from "@/server/db";
 import type { User } from "@/lib/types";
 import "./setup";
@@ -40,25 +42,34 @@ describe("acceptance follow-up", () => {
     expect(discrepancies).toEqual([]);
   });
 
-  it("does not seed the published superadmin password in production", () => {
-    const users = [{
-      id: "u-super",
-      email: "super@tenderkontur.ru",
-      password: "Super123!",
-      secretKey: "TK-SUPER-361-IRINA",
-      name: "Ирина",
-      role: "superadmin",
+  it("does not seed any published demo login in production", () => {
+    const stamp = {
       orgId: "org-alfa",
       blocked: false,
       sections: [],
       createdAt: "2026-09-01T09:00:00Z",
-    } satisfies User];
+    };
+    const users = [
+      { ...stamp, id: "u-super", email: "super@tenderkontur.ru", password: "Super123!", secretKey: "TK-SUPER-361-IRINA", name: "Ирина", role: "superadmin" },
+      { ...stamp, id: "u-ruk", email: "ruk@alfastroy.ru", password: "Ruk123!", name: "Павел", role: "rukovoditel" },
+      { ...stamp, id: "u-admin", email: "admin@alfastroy.ru", password: "Admin123!", secretKey: "TK-ADMIN-361-ALFA", name: "Дмитрий", role: "admin" },
+    ] satisfies User[];
     expect(usersForSeed(users, { nodeEnv: "production" })).toEqual([]);
     const seeded = usersForSeed(users, { nodeEnv: "production", superPassword: "Fresh-pass-1", superKey: "fresh-key-1" });
+    expect(seeded.map((user) => user.email)).toEqual(["super@tenderkontur.ru"]);
     expect(seeded[0]?.password).toBe("Fresh-pass-1");
     expect(seeded[0]?.secretKey).toBe("fresh-key-1");
-    const stored = usersForSeed([{ ...users[0], password: "salt:hash" }], { nodeEnv: "production" });
-    expect(stored[0]?.password).toBe("salt:hash");
+    const stored = usersForSeed(users.map((user) => ({ ...user, password: "salt:hash" })), { nodeEnv: "production" });
+    expect(stored.map((user) => user.password)).toEqual(["salt:hash", "salt:hash", "salt:hash"]);
+  });
+
+  it("closes sessions when the password changes and leaves other users signed in", () => {
+    ensureReady();
+    const changed = createSession("u-ruk");
+    const other = createSession("u-tender");
+    updateUser("u-super", "u-ruk", { password: "New-pass-99" });
+    expect(getUserIdByToken(changed)).toBeNull();
+    expect(getUserIdByToken(other)).toBe("u-tender");
   });
 
   it("finds payment, refusal, liability, warranty and jurisdiction quotes without inventing them", () => {

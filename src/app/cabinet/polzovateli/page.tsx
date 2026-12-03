@@ -335,7 +335,7 @@ export default function PolzovateliPage() {
                         }
                         updateUser(selected.id, { password: nextPassword.trim() });
                         setNextPassword("");
-                        toast.success("Пароль обновлён. Старый больше не действует.");
+                        toast.success("Пароль обновлён. Старые сессии этой учётки закрыты.");
                       }}
                     >
                       Сменить пароль
