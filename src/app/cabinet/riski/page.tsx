@@ -16,6 +16,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { downloadUrl } from "@/lib/api";
+import { formatRiskClauseLabel, remarksForScreen } from "@/lib/contract-remarks";
 import { REMARK_STATUS_LABELS, SEVERITY_LABELS } from "@/lib/roles";
 import type { RiskRemark } from "@/lib/types";
 import { useStore } from "@/lib/store";
@@ -154,20 +155,20 @@ export default function RiskiPage() {
               <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
                 {risk.reviewLabel ?? "Разбор договора идёт по чек-листу: штрафы, сроки, оплата, приёмка, гарантия, расторжение, обеспечение, субподряд и изменение цены. У каждого риска есть цитата. Это не замена юридической проверке."}
               </p>
-              {risk.remarks.length === 0 ? (
+              {remarksForScreen(risk.remarks).length === 0 ? (
                 <EmptyState
                   title="Нет данных"
                   description="В тексте договора не найдено типовых рисковых формулировок, либо текст ещё не загружен. Ничего не выдумано."
                 />
               ) : null}
-              {risk.remarks.map((remark) => (
+              {remarksForScreen(risk.remarks).map((remark) => { const clauseLabel = formatRiskClauseLabel(remark.clause); return (
                 <div
                   key={remark.id}
                   className="rounded-xl border border-[var(--tk-line)] bg-white/80 p-4"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
-                      <h3 className="font-semibold">{remark.clause ? `Пункт ${remark.clause}. ` : ""}{remark.text}</h3>
+                      <h3 className="font-semibold">{clauseLabel ? `Пункт ${clauseLabel}. ` : ""}{remark.text}</h3>
                       <p className="mt-1 rounded-md bg-[var(--tk-steel-50)] px-2 py-1 text-sm text-[var(--tk-ink-soft)]">
                         «{remark.sourceExcerpt}»
                       </p>
@@ -229,7 +230,7 @@ export default function RiskiPage() {
                     />
                   </div>
                 </div>
-              ))}
+              ); })}
             </div>
           ) : null}
         </>

@@ -1,6 +1,7 @@
 import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
-import { parseDocxBuffer, parseDocxNumberedParagraphs } from "@/server/docx-parse";
+import { analysisFromDocx, parseDocxBuffer, parseDocxNumberedParagraphs } from "@/server/docx-parse";
+import { formatRiskClauseLabel } from "@/lib/contract-remarks";
 import {
   assembleContractClauses,
   isProgramContractText,
@@ -295,5 +296,71 @@ describe("contract clauses from the source document", () => {
     expect(rows?.[0]?.toc).toBe(false);
     const review = parseContractParagraphs(assembleContractClauses(rows ?? []));
     expect(review.remarks.find((remark) => remark.text.startsWith("Штраф или пеня"))?.sourceExcerpt).toContain("0,1%");
+  });
+
+  it("writes a contract note from body clauses and leaves the contents out", async () => {
+    const paragraph = (text: string, options?: { ilvl?: number; style?: string }) => {
+      const escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      const style = options?.style ? `<w:pStyle w:val="${options.style}"/>` : "";
+      const num = options?.ilvl == null ? "" : `<w:numPr><w:ilvl w:val="${options.ilvl}"/><w:numId w:val="1"/></w:numPr>`;
+      const props = style || num ? `<w:pPr>${style}${num}</w:pPr>` : "";
+      const run = text ? `<w:r><w:t xml:space="preserve">${escaped}</w:t></w:r>` : "";
+      return `<w:p>${props}${run}</w:p>`;
+    };
+    const toc = `<w:p><w:pPr><w:pStyle w:val="TOC1"/></w:pPr><w:r><w:t>2.СРОКИ</w:t></w:r><w:r><w:t>2</w:t></w:r></w:p>`;
+    const body = [
+      toc,
+      paragraph("СРОКИ ВЫПОЛНЕНИЯ", { ilvl: 0 }),
+      paragraph("Срок выполнения работ составляет 12 месяцев с даты начала.", { ilvl: 1 }),
+      paragraph("ЦЕНА", { ilvl: 0 }),
+      paragraph("Цена договора составляет 100 руб.", { ilvl: 1 }),
+      paragraph("РАСЧЕТЫ", { ilvl: 0 }),
+      paragraph("Оплата производится в течение 15 рабочих дней после приёмки.", { ilvl: 1 }),
+      paragraph("ОТВЕТСТВЕННОСТЬ СТОРОН", { ilvl: 0 }),
+      paragraph("", { ilvl: 1 }),
+      paragraph("Подрядчик уплачивает пеню 0,1% за каждый день просрочки."),
+      paragraph("ПОДСУДНОСТЬ", { ilvl: 0 }),
+      paragraph("Споры рассматриваются в арбитражном суде по месту нахождения заказчика.", { ilvl: 1 }),
+    ].join("");
+    const numbering = `<?xml version="1.0" encoding="UTF-8"?>
+      <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:abstractNum w:abstractNumId="0">
+          <w:lvl w:ilvl="0"><w:start w:val="1"/><w:lvlText w:val="%1."/></w:lvl>
+          <w:lvl w:ilvl="1"><w:start w:val="1"/><w:lvlText w:val="%1.%2."/></w:lvl>
+        </w:abstractNum>
+        <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+      </w:numbering>`;
+    const zip = new JSZip();
+    zip.file("word/document.xml", `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`);
+    zip.file("word/numbering.xml", numbering);
+    const bytes = Buffer.from(await zip.generateAsync({ type: "nodebuffer" }));
+    const parsed = await parseDocxBuffer(bytes);
+    const numbered = await parseDocxNumberedParagraphs(bytes);
+    const analysis = analysisFromDocx("Проект договора.docx", parsed!, numbered);
+    expect(analysis.analyticalNote.startsWith("Договор: ")).toBe(true);
+    expect(analysis.analyticalNote).toMatch(/найдено \d+ существенных условий/);
+    expect(analysis.analyticalNote).toContain("п. 1.1: Срок выполнения работ составляет 12 месяцев с даты начала.");
+    expect(analysis.analyticalNote).toContain("0,1% за каждый день");
+    expect(analysis.analyticalNote).toContain("арбитражном суде");
+    expect(analysis.analyticalNote).not.toMatch(/СРОКИ2|2\.СРОКИ/);
+    expect(analysis.analyticalNote).toMatch(/Проверьте цитаты/);
+    expect(analysis.status).toBe("gotovo");
+    expect(analysis.citations.some((citation) => citation.text.startsWith("п. 1.1:"))).toBe(true);
+    expect(analysis.citations.some((citation) => /СРОКИ2|2\.СРОКИ/.test(citation.text))).toBe(false);
+    const lines = analysis.analyticalNote.split("\n").filter((line) => line.startsWith("п. "));
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.length).toBeLessThanOrEqual(10);
+  });
+
+  it("hides a general ecology clause and keeps the clause label to four numbers", () => {
+    const review = parseContractParagraphs([
+      { text: "Подрядчик несет ответственность за охрану окружающей среды на объекте.", clause: "8.1", section: "ОХРАНА" },
+      { text: "За просрочку подрядчик уплачивает пеню 0,1% от цены договора за каждый день.", clause: "21.1" },
+    ]);
+    expect(review.remarks.some((remark) => /окружающ/.test(remark.sourceExcerpt))).toBe(false);
+    expect(review.remarks.some((remark) => /пеню/.test(remark.sourceExcerpt))).toBe(true);
+    const label = formatRiskClauseLabel(["4.1", "4.2", "10.1", "11.3.1", "14.8", "24.16"].map((number) => `${number} · РАЗДЕЛ`).join("; "));
+    expect(label).toBe("4.1, 4.2, 10.1, 11.3.1 и ещё 2");
+    expect(label.split(" и ещё ")[0].match(/\d+(?:\.\d+)*/g)?.length).toBe(4);
   });
 });

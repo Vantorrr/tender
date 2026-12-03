@@ -36,6 +36,7 @@ import { userHasSection } from "@/lib/acl";
 import { plainExchangeTitle } from "@/lib/exchange-label";
 import { gprStageLabel } from "@/lib/gpr-stage-label";
 import { procurementBoardLabel, visibleProcurementNumber } from "@/lib/pipeline";
+import { formatRiskClauseLabel, remarksForScreen } from "@/lib/contract-remarks";
 import { documentListStatus, REVIEW_LABELS, SYNC_STATUS_LABELS } from "@/lib/roles";
 import { EXTERNAL_SUPPLIER_SEARCH, NO_UNDO, collectSuppliersMessage, gprNeedNextStep, gprPathAfterUndo, searchSupplierDirectory, showEmptyExternalSupplierLine } from "@/lib/supplier-directory";
 import type { Citation, DocumentCategory, ReviewStatus, SupplyRequest, SupplyStatus, SupplierDirectoryEntry, OrganizationCompanyCard } from "@/lib/types";
@@ -2646,9 +2647,9 @@ export default function ZakupkaDetailPage() {
                   </Button>
                 </div>
                 <ul className="space-y-2">
-                  {risk.remarks.map((r) => (
+                  {remarksForScreen(risk.remarks).map((r) => (
                     <li key={r.id} className="rounded-lg border px-3 py-2">
-                      <div>{r.clause ? `Пункт ${r.clause}. ` : ""}{r.text}</div>
+                      <div>{formatRiskClauseLabel(r.clause) ? `Пункт ${formatRiskClauseLabel(r.clause)}. ` : ""}{r.text}</div>
                       <div className="mt-1 text-xs text-[var(--tk-muted)]">
                         «{r.sourceExcerpt}»
                       </div>
