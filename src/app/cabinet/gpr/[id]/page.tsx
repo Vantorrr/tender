@@ -766,7 +766,12 @@ export default function GprDetailPage() {
                             const nextNames = checked
                               ? [...new Set([...selected, workName])]
                               : selected.filter((name) => name !== workName);
-                            editStage(stage.id, (item) => ({ ...item, workNames: nextNames, workName: nextNames[0] }));
+                            editStage(stage.id, (item) => {
+                              const next = { ...item, workNames: nextNames };
+                              if (nextNames[0]) next.workName = nextNames[0];
+                              else delete next.workName;
+                              return next;
+                            });
                           }}
                         />
                         <span>{workName}</span>
@@ -806,7 +811,7 @@ export default function GprDetailPage() {
                           durationBasis: "output_shift" as const,
                           durationNote: quoted.note + ((next.durationNote ?? "").includes("Производительность не пересчитана") ? " Зима и север длительность не меняют. Производительность не пересчитана." : ""),
                         } : cleared ? {
-                          durationDays: undefined,
+                          durationDays: null,
                           mechanismCount: null,
                           durationBasis: "unconfirmed" as const,
                           durationNote: cleared,

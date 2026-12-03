@@ -34,4 +34,18 @@ describe("GPR stage editor", () => {
     expect(server.find((item) => item.id === "b")?.crewSize).toBe(7);
     expect(editor.snapshot().map((item) => item.crewSize)).toEqual([5, 7]);
   });
+
+  it("saves the next edit after a failed save", async () => {
+    const saved: number[] = [];
+    const editor = createStageEditor([stage("a", 1)]);
+    const first = editor.change("a", (item) => ({ ...item, crewSize: 5 }), async () => {
+      throw new Error("fail");
+    });
+    const second = editor.change("a", (item) => ({ ...item, crewSize: 7 }), async (next) => {
+      saved.push(next.crewSize ?? 0);
+    });
+    await expect(first).rejects.toThrow("fail");
+    await second;
+    expect(saved).toEqual([7]);
+  });
 });

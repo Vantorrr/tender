@@ -1817,7 +1817,7 @@ export function patchGprStage(actorId: string, id: string, stage: GprStage) {
     const item = data.schedules.find((row) => row.id === id);
     if (!item) throw new Error("ГПР не найден");
     const stages = item.stages.some((row) => row.id === stage.id)
-      ? item.stages.map((row) => row.id === stage.id ? { ...row, ...stage, id: row.id, createdBy: row.createdBy ?? stage.createdBy } : row)
+      ? item.stages.map((row) => row.id === stage.id ? { ...stage, id: row.id, createdBy: row.createdBy ?? stage.createdBy } : row)
       : [...item.stages, stage];
     return commitScheduleUpdate(data, actorId, id, { stages });
   });

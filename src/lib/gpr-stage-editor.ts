@@ -11,10 +11,14 @@ export function createStageEditor(initial: GprStage[]) {
 
   function enqueue(stage: GprStage, save: (stage: GprStage) => Promise<void>) {
     pending += 1;
-    tail = tail.then(() => save(stage)).finally(() => {
+    const run = tail.then(() => save(stage), () => save(stage));
+    tail = run.then(() => undefined, () => undefined);
+    void run.then(() => {
+      pending -= 1;
+    }, () => {
       pending -= 1;
     });
-    return tail;
+    return run;
   }
 
   return {
