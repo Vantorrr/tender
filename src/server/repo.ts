@@ -3265,7 +3265,7 @@ function mergeGprManualEdits(fresh: GprStage[], previous: GprStage[]): GprStage[
     const crewDiffers = (prev.crewSize ?? 0) > 0 && prev.crewSize !== next.crewSize;
     const typedCrew = Boolean(prev.crewSizeManual) || crewDiffers;
     const machineNote = next.durationNote ?? "";
-    const machineStage = /маш\.-ч|Оценка при \d+ машин/u.test(machineNote);
+    const machineStage = /маш\.-ч|парк задаёт ПТО|Оценка при \d+ машин/u.test(machineNote);
     if (machineStage && !prev.crewSizeManual) {
       // An old automatic headcount is not a stated fleet. Leave the stage out of the total.
     } else if (typedCrew && (prev.crewSize ?? 0) > 0) {
@@ -3281,8 +3281,13 @@ function mergeGprManualEdits(fresh: GprStage[], previous: GprStage[]): GprStage[
         next.durationDays = quoted.days;
         next.mechanismCount = prev.crewSize;
         next.durationBasis = "output_shift";
-        if ((next.durationNote ?? "").startsWith("Длительность = ceil") || machineStage) {
-          const rest = (next.durationNote ?? "").replace(/^Длительность = ceil\([\s\S]*? дн\./u, "").replace(/^Оценка при \d+ машине: \d+ дн\. \(допущение, подтвердить ПТО\)\. Срок не посчитан и в итог графика не входит\./u, "").trim();
+        if (machineStage) {
+          const winter = (next.durationNote ?? "").includes("Производительность не пересчитана")
+            ? " Зима и север длительность не меняют. Производительность не пересчитана."
+            : "";
+          next.durationNote = quoted.note + winter;
+        } else if ((next.durationNote ?? "").startsWith("Длительность = ceil")) {
+          const rest = (next.durationNote ?? "").replace(/^Длительность = ceil\([\s\S]*? дн\./u, "").trim();
           next.durationNote = rest ? `${quoted.note} ${rest}` : quoted.note;
         }
       }

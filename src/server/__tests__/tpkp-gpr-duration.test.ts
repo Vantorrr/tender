@@ -252,7 +252,7 @@ describe("p-tpkp GPR duration from estimate hours", () => {
     const schedule = readAppData().schedules.find((item) => item.procurementId === created.id)!;
     const trench = schedule.stages.find((stage) => stage.name.includes("траншеях"))!;
     expect(trench.durationDays).toBeUndefined();
-    expect(trench.durationNote).toMatch(/Оценка при 1 машине: 1028 дн\./);
+    expect(trench.durationNote).toMatch(/Для срока 30\/60\/90 сут\. нужно 35\/18\/12 машин/);
     mutateAppData((data) => {
       const stored = data.schedules.find((item) => item.id === schedule.id)!;
       delete stored.scheduleLogic;
@@ -263,7 +263,7 @@ describe("p-tpkp GPR duration from estimate hours", () => {
     const kept = readAppData().schedules.find((item) => item.id === schedule.id)!;
     const still = kept.stages.find((stage) => stage.name.includes("траншеях"))!;
     expect(still.durationDays ?? 0).toBe(0);
-    expect(still.durationNote).toMatch(/Оценка при 1 машине: 1028 дн\./);
+    expect(still.durationNote).toMatch(/Для срока 30\/60\/90 сут\. нужно 35\/18\/12 машин/);
     expect(still.durationNote).not.toMatch(/514/);
     mutateAppData((data) => {
       const stored = data.schedules.find((item) => item.id === schedule.id)!;

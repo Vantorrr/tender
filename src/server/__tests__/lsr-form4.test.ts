@@ -525,7 +525,8 @@ describe("form 4 local estimate", () => {
     const trench = stages.find((stage) => stage.name.includes("траншеях"));
     expect(trench?.durationDays).toBeUndefined();
     expect(trench?.mechanismCount).toBeUndefined();
-    expect(trench?.durationNote).toMatch(/Оценка при 1 машине: 1020 дн\./);
+    expect(trench?.durationNote).toMatch(/Для срока 30\/60\/90 сут\. нужно 34\/17\/12 машин/);
+    expect(trench?.durationNote).toMatch(/Графа ЭМ суммирует все машины позиции/);
     expect(trench?.durationNote).toMatch(/не входит/);
     expect(trench?.laborHours).toBeUndefined();
     expect(trench?.crewSize ?? 0).toBe(0);

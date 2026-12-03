@@ -55,9 +55,22 @@ export function crewDurationQuote(
   return { days, note };
 }
 
+/** Target durations for the inverse fleet hint. Not a chosen park. */
+export const MACHINE_FLEET_TARGET_DAYS = [30, 60, 90] as const;
+
+/**
+ * Machines for a target duration. MDS / SNiP 3.01.01-85 §8.8: T = machine-shifts / (n · m).
+ * machine-shifts = machine-hours / shift length. m is the profile's shifts per day (2 on 2×11).
+ * The designer sets n; the estimate does not.
+ */
+export function machinesForTargetDays(hours: number, shiftHours: number, shiftsPerDay: number, days: number): number {
+  const machineShifts = hours / shiftHours;
+  return Math.ceil(machineShifts / (days * shiftsPerDay));
+}
+
 export function assumedMachineEstimate(hours: number, shiftHours: number, shifts: number): string {
-  const days = Math.ceil(hours / (1 * shiftHours * shifts));
-  return `Оценка при 1 машине: ${days} дн. (допущение, подтвердить ПТО). Срок не посчитан и в итог графика не входит.`;
+  const counts = MACHINE_FLEET_TARGET_DAYS.map((days) => machinesForTargetDays(hours, shiftHours, shifts, days));
+  return `Для срока ${MACHINE_FLEET_TARGET_DAYS.join("/")} сут. нужно ${counts.join("/")} машин. Допущение, парк задаёт ПТО. Графа ЭМ суммирует все машины позиции (экскаваторы, самосвалы, краны и т.д.), не только ведущую: срок по сумме маш.-ч — оценка без источника. Срок не посчитан и в итог графика не входит.`;
 }
 
 /** Stages whose trade was not recognized. Their hours stay out of the GPR total. */
@@ -75,7 +88,7 @@ export function gprUncrewedSummary(stages: { durationNote?: string | null; durat
 
 /** Machine stages with no stated fleet. Their hours stay out of the GPR total. */
 export function gprUnparkedMachinesSummary(stages: { durationNote?: string | null; durationDays?: number | null; formulaVolume?: number | null }[]): string | null {
-  const bare = stages.filter((stage) => (stage.durationNote ?? "").includes("Оценка при") && (stage.durationNote ?? "").includes("не входит") && !((stage.durationDays ?? 0) > 0));
+  const bare = stages.filter((stage) => (stage.durationNote ?? "").includes("парк задаёт ПТО") && (stage.durationNote ?? "").includes("не входит") && !((stage.durationDays ?? 0) > 0));
   if (!bare.length) return null;
   const hours = bare.reduce((sum, stage) => sum + (Number.isFinite(stage.formulaVolume) ? stage.formulaVolume! : 0), 0);
   const shown = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(hours);
@@ -83,7 +96,7 @@ export function gprUnparkedMachinesSummary(stages: { durationNote?: string | nul
   const mod10 = count % 10;
   const mod100 = count % 100;
   const word = mod10 === 1 && mod100 !== 11 ? "этап" : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? "этапа" : "этапов";
-  return `Без парка машин: ${count} ${word}, ${shown} маш.-ч. Срок по ним не посчитан и в итог графика не входит.`;
+  return `Без парка машин: ${count} ${word}, ${shown} маш.-ч. Срок по ним не посчитан и в итог графика не входит. Срок графика — только по этапам с известными ресурсами; машинные этапы не учтены.`;
 }
 
 /** Legacy hand-entered draft rows. They stay until a person deletes them. */

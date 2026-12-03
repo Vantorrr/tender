@@ -16,6 +16,7 @@ import {
   placeStagePhases,
   ASSUMED_MACHINE_FLEET_MAX_SHIFTS,
   crewDurationQuote,
+  machinesForTargetDays,
   gprUncrewedSummary,
   gprUnparkedMachinesSummary,
   manualDraftRowsNote,
@@ -535,9 +536,16 @@ describe("commercial package duration", () => {
     });
     expect(assumed.durationDays).toBeNull();
     expect(assumed.mechanismCount).toBeNull();
-    expect(assumed.note).toMatch(/Оценка при 1 машине: 1028 дн\./);
+    expect(machinesForTargetDays(trenchHours, 11, 2, 30)).toBe(35);
+    expect(machinesForTargetDays(trenchHours, 11, 2, 60)).toBe(18);
+    expect(machinesForTargetDays(trenchHours, 11, 2, 90)).toBe(12);
+    expect(assumed.note).toMatch(/Для срока 30\/60\/90 сут\. нужно 35\/18\/12 машин/);
+    expect(assumed.note).toMatch(/парк задаёт ПТО/);
+    expect(assumed.note).toMatch(/Графа ЭМ суммирует все машины позиции/);
     expect(assumed.note).toMatch(/не входит/);
+    expect(assumed.note).not.toMatch(/Оценка при 1 машине/);
     expect(gprUnparkedMachinesSummary([{ durationNote: assumed.note, durationDays: null, formulaVolume: trenchHours }])).toMatch(/1 этап, 22\s?600,43 маш\.-ч/);
+    expect(gprUnparkedMachinesSummary([{ durationNote: assumed.note, durationDays: null, formulaVolume: trenchHours }])).toMatch(/машинные этапы не учтены/);
     const limitHours = ASSUMED_MACHINE_FLEET_MAX_SHIFTS * 11;
     const onLimit = planCommercialStage({
       workName: "Работа экскаватора",

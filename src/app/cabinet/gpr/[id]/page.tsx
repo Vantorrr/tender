@@ -793,7 +793,7 @@ export default function GprDetailPage() {
                       const hours = next.formulaVolume;
                       const shiftHours = next.outputPerShift11h ?? schedule.calendar?.hoursPerShift ?? 11;
                       const shifts = next.durationShifts ?? schedule.calendar?.shiftsPerDay ?? 2;
-                      const machineStage = /маш\.-ч|Оценка при \d+ машин/u.test(next.durationNote ?? "");
+                      const machineStage = /маш\.-ч|парк задаёт ПТО|Оценка при \d+ машин/u.test(next.durationNote ?? "");
                       const quoted = next.benchmarkSource?.startsWith("Нормативные часы") && crew > 0 && hours != null && hours > 0
                         ? crewDurationQuote(hours, crew, shiftHours, shifts, machineStage ? "маш.-ч" : "чел.-ч")
                         : null;
