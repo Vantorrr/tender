@@ -10,6 +10,7 @@ import "./setup";
 import {
   assembleContractClauses,
   isProgramContractText,
+  isTableOfContentsLine,
   parseContractParagraphs,
   contractParagraphs,
 } from "@/server/contract-risk";
@@ -450,5 +451,7 @@ describe("contract clauses from the source document", () => {
     expect(document.analyticalNote).not.toMatch(/СРОКИ2|ПОРЯДОК РАСЧЕТОВ5/);
     expect(document.status).toBe("gotovo");
     expect(document.versions.at(-1)?.note).toBe("Повторный разбор договора");
+    expect(isTableOfContentsLine("2.СРОКИ2 3.ЦЕНА2 4.ПОРЯДОК РАСЧЕТОВ5")).toBe(true);
+    expect(isTableOfContentsLine("Согласно разделам 2.СРОКИ2 и 3.ЦЕНА2 срок выполнения работ составляет 12 месяцев.")).toBe(false);
   });
 });

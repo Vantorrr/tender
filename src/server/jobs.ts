@@ -287,7 +287,7 @@ export async function runReanalyzePipeline(
           existing.fileName ?? "file",
           existing.fileType ?? "xlsx",
           buf,
-          { useLlm, heavyOcr: false, category: existing.category, title: existing.title }
+          { useLlm, category: existing.category, title: existing.title }
         )
       : null;
     const data = reanalyzeDocument(actorId, documentId, prepared);
