@@ -117,18 +117,20 @@ export interface ScheduleDurationReading {
  * («ста двадцати») are not a second number.
  */
 export function scheduleDurationReading(text: string): ScheduleDurationReading | null {
+  let signingMonths: ScheduleDurationReading | null = null;
   for (const sentence of scheduleSentences(text)) {
     let pendingWork = false;
     for (const clause of sentence.split(/[;,]\s*/u)) {
       const part = clause.trim();
       if (!part) continue;
       const blocked = OTHER_PERIOD_CUE.test(part);
-      const work = WORK_DURATION_CUE.test(part) || /в течение/iu.test(part);
+      const work = WORK_DURATION_CUE.test(part);
+      const withinWorks = /в течение/iu.test(part) && /выполн|работ/iu.test(part);
       if (blocked) {
         pendingWork = false;
         continue;
       }
-      const open = work || pendingWork;
+      const open = work || withinWorks || pendingWork;
       const calendar = /(\d{1,4})\s*(?:\([^)]*\))?\s*календарн\p{L}*\s+дн/iu.exec(part);
       if (calendar && open) {
         const days = Number(calendar[1]);
@@ -144,36 +146,50 @@ export function scheduleDurationReading(text: string): ScheduleDurationReading |
         };
       }
       const months = /(\d{1,3})\s+месяц/iu.exec(part);
-      if (months && /подписан/iu.test(part)) {
+      const contractLife = /договор|действует|срок\s+действи/iu.test(part);
+      if (!signingMonths && months && /подписан/iu.test(part) && !contractLife) {
         const count = Number(months[1]);
         const calendarDays = count * 30;
-        return {
+        signingMonths = {
           calendarDays,
           method: `${count} мес. приняты как ${calendarDays} календарных дней (месяц = 30 дней). Дата подписания в тексте не указана.`,
         };
       }
-      pendingWork = WORK_DURATION_CUE.test(part);
+      pendingWork = work;
     }
   }
-  return null;
+  return signingMonths;
 }
 
 export function calendarDurationDays(text: string): number | null {
   return scheduleDurationReading(text)?.calendarDays ?? null;
 }
 
-/** «до 15.10.2027» and «не позднее 30 ноября 2027». */
+function deadlineContextOk(text: string, index: number, length: number): boolean {
+  const around = text.slice(Math.max(0, index - 80), index + length + 20);
+  if (OTHER_PERIOD_CUE.test(around)) return false;
+  return WORK_DURATION_CUE.test(around) || /окончан/iu.test(around);
+}
+
+/** «до 15.10.2027» and «не позднее 30 ноября 2027», only for the works themselves. */
 export function deadlineDateFromText(text: string): string | null {
   const normalized = normalizeScheduleText(text);
-  const numeric = /(?:до|не позднее)\s+(\d{1,2}[./]\d{1,2}[./]\d{4})/iu.exec(normalized);
-  if (numeric && /работ|выполн|срок/iu.test(normalized.slice(Math.max(0, numeric.index - 80), numeric.index + numeric[0].length))) {
-    return ruOrIsoDate(numeric[1]);
+  const numeric = /(?:до|не позднее)\s+(\d{1,2}[./]\d{1,2}[./]\d{4})/giu;
+  let match: RegExpExecArray | null;
+  while ((match = numeric.exec(normalized))) {
+    if (!deadlineContextOk(normalized, match.index, match[0].length)) continue;
+    const date = ruOrIsoDate(match[1]);
+    if (date) return date;
   }
-  const word = /не позднее\s+(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(\d{4})/iu.exec(normalized);
-  if (!word) return null;
-  const month = MONTH_INDEX[word[2].toLocaleLowerCase("ru-RU")];
-  if (!month) return null;
-  return ruOrIsoDate(`${word[1]}.${month}.${word[3]}`);
+  const word = /не позднее\s+(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(\d{4})/giu;
+  while ((match = word.exec(normalized))) {
+    if (!deadlineContextOk(normalized, match.index, match[0].length)) continue;
+    const month = MONTH_INDEX[match[2].toLocaleLowerCase("ru-RU")];
+    if (!month) continue;
+    const date = ruOrIsoDate(`${match[1]}.${month}.${match[3]}`);
+    if (date) return date;
+  }
+  return null;
 }
 
 function addDays(iso: string, days: number): string {
