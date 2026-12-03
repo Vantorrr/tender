@@ -7,9 +7,8 @@ import { usersForSeed } from "@/server/seed-guard";
 import { parseContractRisksDetailed } from "@/server/contract-risk";
 import { buildAnalyticalNotePdf, buildSmetaExportXlsx, parseSmetaXlsx } from "@/server/export";
 import { createSession, getUserIdByToken } from "@/server/auth";
-import { updateUser } from "@/server/repo";
+import { getBootstrap, updateCalculation, updateUser } from "@/server/repo";
 import { ensureReady, mutateAppData, readAppData } from "@/server/db";
-import { getBootstrap } from "@/server/repo";
 import fs from "node:fs";
 import path from "node:path";
 import type { User } from "@/lib/types";
@@ -129,6 +128,21 @@ describe("acceptance follow-up", () => {
     expect(shown.smetaExchanges.some((exchange) => exchange.discrepancies.some((row) => row.code === "СОГЛАСОВАНО"))).toBe(false);
     const stored = readAppData();
     expect(stored.documents.find((item) => item.id === documentId)?.estimatePositions?.some((position) => position.code === "УТВЕРЖДАЮ")).toBe(true);
+    const calc = stored.calculations.find((item) => item.kind !== "customer_original" && !item.immutable);
+    expect(calc).toBeTruthy();
+    const stamp = { id: "stamp-calc", code: "УТВЕРЖДАЮ", name: "Генеральный директор", unit: "шт", quantity: 1, rate: 0 };
+    mutateAppData((data) => {
+      const row = data.calculations.find((item) => item.id === calc!.id);
+      row!.positions = [...row!.positions, stamp];
+      return data;
+    });
+    const visible = getBootstrap(actor!).data.calculations.find((item) => item.id === calc!.id)!;
+    expect(visible.positions.some((position) => position.code === "УТВЕРЖДАЮ")).toBe(false);
+    updateCalculation(actor!.id, calc!.id, {
+      positions: visible.positions.map((position) => position.id === visible.positions[0]?.id ? { ...position, quantity: position.quantity } : position),
+    });
+    const after = readAppData().calculations.find((item) => item.id === calc!.id);
+    expect(after?.positions.some((position) => position.id === "stamp-calc")).toBe(true);
   });
 
   it("does not pull the demo seed into the cabinet client", () => {

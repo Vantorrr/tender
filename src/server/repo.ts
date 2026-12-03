@@ -844,9 +844,12 @@ export function updateCalculation(
     void _editorName;
     void _editedAt;
     if (Array.isArray(safe.positions)) {
-      safe.positions = safe.positions.map((next) =>
+      const edited = safe.positions.map((next) =>
         positionWithoutStaleQuote(item.positions.find((row) => row.id === next.id), next),
       );
+      const sent = new Set(edited.map((row) => row.id));
+      const hidden = item.positions.filter((row) => rowIsApprovalBanner(row) && !sent.has(row.id));
+      safe.positions = [...edited, ...hidden];
     }
     const entry = {
       id: `cl-${Date.now()}`,
@@ -1253,6 +1256,11 @@ export function updateDocument(
     void _o;
     void _i;
     void _path;
+    if (Array.isArray(safe.estimatePositions)) {
+      const sent = new Set(safe.estimatePositions.map((row) => row.id));
+      const hidden = (item.estimatePositions ?? []).filter((row) => rowIsApprovalBanner(row) && !sent.has(row.id));
+      safe.estimatePositions = [...safe.estimatePositions, ...hidden];
+    }
     const noteEdited =
       typeof safe.analyticalNote === "string" &&
       safe.analyticalNote !== item.analyticalNote;
