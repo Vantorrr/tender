@@ -230,6 +230,7 @@ export function buildStagesFromEstimatePositions(
     const statedCrew = headcountOnRows(rows);
     const plan = planCommercialStage({
       workName,
+      workCode: rows.find((position) => position.isWorkItem)?.code ?? "",
       unit: physicalUnit,
       volume: physicalVolume,
       shiftsPerDay,

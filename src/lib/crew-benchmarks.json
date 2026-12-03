@@ -49,5 +49,23 @@
   "install": [
     { "role": "Монтажники", "count": 6, "kind": "labor" },
     { "role": "Подсобные рабочие", "count": 2, "kind": "labor" }
+  ],
+  "insulation": [
+    { "role": "Изолировщики", "count": 4, "kind": "labor" },
+    { "role": "Подсобные рабочие", "count": 1, "kind": "labor" }
+  ],
+  "welding": [
+    { "role": "Сварщики", "count": 2, "kind": "labor" },
+    { "role": "Подсобные рабочие", "count": 1, "kind": "labor" }
+  ],
+  "landscape": [
+    { "role": "Рабочие благоустройства", "count": 4, "kind": "labor" }
+  ],
+  "finishing": [
+    { "role": "Отделочники", "count": 4, "kind": "labor" },
+    { "role": "Подсобные рабочие", "count": 2, "kind": "labor" }
+  ],
+  "demolition": [
+    { "role": "Демонтажники", "count": 4, "kind": "labor" }
   ]
 }

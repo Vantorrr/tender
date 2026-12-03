@@ -523,9 +523,10 @@ describe("form 4 local estimate", () => {
       weekendDays: [], shiftsPerDay: 2, hoursPerShift: 11, lookups: [],
     });
     const trench = stages.find((stage) => stage.name.includes("траншеях"));
-    expect(trench?.durationDays ?? 0).toBe(0);
-    expect(trench?.durationNote).toMatch(/ЗТм/);
-    expect(trench?.durationNote ?? "").not.toMatch(/514|22423/);
+    expect(trench?.durationDays).toBe(Math.ceil(22423.66 / (1 * 11 * 2)));
+    expect(trench?.durationNote).toMatch(/Число машин 1, допущение, подтвердить ПТО/);
+    expect(trench?.laborHours).toBeUndefined();
+    expect(trench?.crewSize ?? 0).toBe(0);
   });
 
   it("reads a volume formula with a sum inside the divisor and does not drop the position", async () => {
