@@ -7,11 +7,15 @@ import {
 } from "@/server/contract-risk";
 import { readUpload } from "@/server/uploads";
 
-const CONTRACT_HEAD = /^(?:\d+[\s.)-]*)?(?:проект\s+)?(?:договор|контракт)(?:а|у|ом|е|ы|ов|ам|ами|ах)?(?![а-яё])/iu;
+const CONTRACT_HEAD = /^(?:проект\s+)?(?:договор|контракт)(?:а|у|ом|е|ы|ов|ам|ами|ах)?(?![а-яё])/iu;
 
 /** The file or title itself is the contract, not a passing mention such as «к договору» or «договорная цена». */
 function contractHeading(value: string): boolean {
-  const bare = value.replace(/\.[a-z0-9]{1,5}$/iu, "").replace(/^[«"(\s]+/u, "").trim();
+  const bare = value
+    .replace(/\.[a-z0-9]{1,5}$/iu, "")
+    .replace(/^[«"(\s]+/u, "")
+    .replace(/^(?:№\s*)?(?:\d{1,4}(?:[./-]\d{1,4})*[\s.)-]*)+/u, "")
+    .trim();
   return CONTRACT_HEAD.test(bare);
 }
 

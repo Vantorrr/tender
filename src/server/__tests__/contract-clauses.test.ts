@@ -56,6 +56,9 @@ describe("contract clauses from the source document", () => {
     expect(isContractDocument({ fileName: "Проект договора ТОФ-ЭПВГ.docx", title: "Проект договора" })).toBe(true);
     expect(isContractDocument({ fileName: "Договор.docx", title: "Договор" })).toBe(true);
     expect(isContractDocument({ fileName: "Контракт.pdf", title: "Контракт" })).toBe(true);
+    expect(isContractDocument({ fileName: "1.2 Проект договора.docx", title: "1.2 Проект договора" })).toBe(true);
+    expect(isContractDocument({ fileName: "№5 Договор.docx", title: "№5 Договор" })).toBe(true);
+    expect(isContractDocument({ fileName: "01.12.2024 Договор.docx", title: "01.12.2024 Договор" })).toBe(true);
     expect(isContractDocument({ category: "estimate", fileName: "Приложение 4.xlsx", title: "Снегоборьба" })).toBe(false);
     expect(isContractDocument({ fileName: "Приложение 2 к договору.xlsx", title: "к договору" })).toBe(false);
     expect(isContractDocument({ fileName: "смета.xlsx", title: "договорная цена" })).toBe(false);
