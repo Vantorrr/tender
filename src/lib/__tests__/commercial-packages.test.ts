@@ -831,6 +831,21 @@ describe("commercial package duration", () => {
     expect(welded.durationDays).toBe(Math.ceil(66 / (4 * 11 * 2)));
     expect(welded.note).toMatch(/Е5-1-6/);
     expect(welded.benchmarkCrew.some((line) => line.role.includes("Электро"))).toBe(false);
+    const slab = withCode("Устройство монолитного перекрытия", "ФЕР06-01-001");
+    expect(slab.durationDays).toBe(Math.ceil(66 / (4 * 11 * 2)));
+    expect(slab.benchmarkCrew.find((line) => line.role === "Бетонщики")?.count).toBe(4);
+    expect(slab.note).not.toMatch(/Е4-1-49/);
+    const monolithWall = withCode("Устройство монолитных стен", "ФЕР06-01-001");
+    expect(monolithWall.durationDays).toBe(Math.ceil(66 / (2 * 11 * 2)));
+    expect(monolithWall.note).toMatch(/Е4-1-49/);
+    for (const [name, code] of [
+      ["Монтаж трансформаторов", "ГЭСНм08-01-001"],
+      ["Монтаж электрооборудования", "ГЭСНр67-01-001"],
+    ] as const) {
+      const planned = withCode(name, code);
+      expect(planned.benchmarkCrew.find((line) => line.role === "Электромонтажники")?.count, name).toBe(4);
+      expect(planned.benchmarkCrew.some((line) => line.role === "Монтажники"), name).toBe(false);
+    }
     for (const [name, code] of [
       ["Сверление отверстий в железобетоне под анкеры", "ФЕР46-01-001"],
       ["Разъединители 10 кВ", "ГЭСНм08-01-001"],

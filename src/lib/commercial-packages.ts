@@ -311,7 +311,6 @@ function cipherContradictsName(key: CrewBenchmarkKey, name: string): boolean {
   if (/стен подвалов|подпорных стен/u.test(name) && key !== "monolithWall") return true;
   if (key === "earth" && blocksEarthCrew(name)) return true;
   if (key === "demolition" && !/демонтаж|покрыт/u.test(name)) return true;
-  if (key === "cable" && !/электро|кабел|заземл/u.test(name)) return true;
   return false;
 }
 
@@ -329,15 +328,23 @@ function directoryCrewForCustomerHours(name: string, code = ""): BenchmarkCrewLi
   if ((type === "earth" || type === "backfill") && !blocksEarthCrew(text)) return directoryCrew("earth");
   if (blocksEarthCrew(text)) return [];
   if (type === "concrete" || type === "rebar" || type === "formwork") return directoryCrew("concrete");
-  if (type === "install") return directoryCrew("install");
   if (/фундамент/.test(text)) return directoryCrew("foundation");
   if (type === "piles" && /щебен|пес(?:ок|к)|геомат|основан/.test(text)) return directoryCrew("earth");
   const enir = enirCrewMatch(name);
-  if (enir) return enir.crew;
+  if (enir && !looseMonolithBlocksConcrete(text, code, enir.crew)) return enir.crew;
   if (isCrewExcluded(text)) return [];
   const cipherCrew = collectionCrewKey(code);
-  if (!cipherCrew || cipherContradictsName(cipherCrew, text)) return [];
-  return directoryCrew(cipherCrew);
+  if (cipherCrew && !cipherContradictsName(cipherCrew, text)) return directoryCrew(cipherCrew);
+  if (type === "install") return directoryCrew("install");
+  return [];
+}
+
+/** Е4-1-49 is a wall link. A bare «монолит» must not replace the concrete brigade of collection 06. */
+function looseMonolithBlocksConcrete(name: string, code: string, crew: BenchmarkCrewLine[]): boolean {
+  if (collectionCrewKey(code) !== "concrete") return false;
+  if (!/монолит/u.test(name)) return false;
+  if (/стен подвалов|подпорных стен|монолитн\p{L}*\s+стен/u.test(name)) return false;
+  return sameCrew(crew, directoryCrew("monolithWall"));
 }
 
 function isDrillingWork(name: string, code = ""): boolean {
