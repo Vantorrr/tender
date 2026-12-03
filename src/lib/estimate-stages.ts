@@ -11,6 +11,8 @@ import {
   type ShiftOutputCandidate,
   type WorkType,
 } from "@/lib/commercial-packages";
+import { collectionWorkType } from "@/lib/fsnb-collections";
+import { CLIENT_2X11_NO_WEEKENDS_SHIFT } from "@/lib/resource-schedule-model";
 import { classifyDirectCostBucket, isWorkActivityName } from "@/lib/cost-engine";
 import { isUnusableEstimateLine } from "@/lib/estimate-noise";
 import { hoursOnPositions, lookupNormHours, type EstimateNormHours } from "@/lib/estimate-norm-hours";
@@ -99,7 +101,23 @@ function scheduleSentences(text: string): string[] {
  * also mention the works. An earlier advance in another clause does not cancel
  * the works period.
  */
-export function calendarDurationDays(text: string): number | null {
+const MONTH_INDEX: Record<string, number> = {
+  января: 1, февраля: 2, марта: 3, апреля: 4, мая: 5, июня: 6,
+  июля: 7, августа: 8, сентября: 9, октября: 10, ноября: 11, декабря: 12,
+};
+
+export interface ScheduleDurationReading {
+  calendarDays: number;
+  method: string;
+}
+
+/**
+ * Duration of the works. Working days use a five-day week (× 7/5).
+ * A month without a calendar date is 30 days. The words in parentheses
+ * («ста двадцати») are not a second number.
+ */
+export function scheduleDurationReading(text: string): ScheduleDurationReading | null {
+  let signingMonths: ScheduleDurationReading | null = null;
   for (const sentence of scheduleSentences(text)) {
     let pendingWork = false;
     for (const clause of sentence.split(/[;,]\s*/u)) {
@@ -107,15 +125,107 @@ export function calendarDurationDays(text: string): number | null {
       if (!part) continue;
       const blocked = OTHER_PERIOD_CUE.test(part);
       const work = WORK_DURATION_CUE.test(part);
-      const match = CALENDAR_DAYS.exec(part);
-      const days = match ? Number(match[1]) : 0;
+      const withinWorks = /в течение/iu.test(part) && /выполн|работ/iu.test(part);
       if (blocked) {
         pendingWork = false;
         continue;
       }
-      if (days > 0 && (work || pendingWork)) return days;
+      const open = work || withinWorks || pendingWork;
+      const calendar = /(\d{1,4})\s*(?:\([^)]*\))?\s*календарн\p{L}*\s+дн/iu.exec(part);
+      if (calendar && open) {
+        const days = Number(calendar[1]);
+        return { calendarDays: days, method: `${days} календарных дней, как в тексте.` };
+      }
+      const working = /(\d{1,4})\s+рабоч\p{L}*\s+дн/iu.exec(part);
+      if (working && open) {
+        const days = Number(working[1]);
+        const calendarDays = Math.round(days * 7 / 5);
+        return {
+          calendarDays,
+          method: `${days} рабочих дней пересчитаны в ${calendarDays} календарных: × 7/5, пятидневная неделя.`,
+        };
+      }
+      const months = /(\d{1,3})\s+месяц/iu.exec(part);
+      const contractLife = /действует|срок\s+действи/iu.test(part);
+      if (!signingMonths && months && /подписан/iu.test(part) && !contractLife) {
+        const count = Number(months[1]);
+        const calendarDays = count * 30;
+        signingMonths = {
+          calendarDays,
+          method: `${count} мес. приняты как ${calendarDays} календарных дней (месяц = 30 дней). Дата подписания в тексте не указана.`,
+        };
+      }
       pendingWork = work;
     }
+  }
+  return signingMonths;
+}
+
+export function calendarDurationDays(text: string): number | null {
+  return scheduleDurationReading(text)?.calendarDays ?? null;
+}
+
+/** `.` inside `01.03.2027` is not a sentence end. A real stop is `.` before a space. */
+function sentenceBreakBefore(text: string, before: number): number {
+  for (let i = before - 1; i >= 0; i -= 1) {
+    const ch = text[i];
+    if (ch === "\n" || ch === "!" || ch === "?") return i;
+    if (ch === "." && /\s/u.test(text[i + 1] ?? " ")) return i;
+  }
+  return -1;
+}
+
+function sentenceBreakAfter(text: string, from: number): number {
+  for (let i = from; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "\n" || ch === "!" || ch === "?") return i;
+    if (ch === "." && /\s/u.test(text[i + 1] ?? " ")) return i;
+  }
+  return text.length;
+}
+
+/** The clause that holds the date, not the neighboring sentence. */
+function deadlineContextOk(text: string, index: number, length: number): boolean {
+  const sentenceStart = sentenceBreakBefore(text, index) + 1;
+  const sentenceEnd = sentenceBreakAfter(text, index + length);
+  const clauseStart = Math.max(sentenceStart, text.lastIndexOf(";", index - 1) + 1, text.lastIndexOf(",", index - 1) + 1);
+  const clauseEnd = (() => {
+    const rest = text.slice(index + length, sentenceEnd);
+    const stop = [";", ","].reduce((nearest, mark) => {
+      const at = rest.indexOf(mark);
+      return at >= 0 && at < nearest ? at : nearest;
+    }, rest.length);
+    return index + length + stop;
+  })();
+  const clause = text.slice(clauseStart, clauseEnd).trim();
+  if (OTHER_PERIOD_CUE.test(clause)) return false;
+  if (WORK_DURATION_CUE.test(clause) || /окончан/iu.test(clause)) return true;
+  const earlier = text.slice(sentenceStart, clauseStart).split(/[;,]\s*/u);
+  let pendingWork = false;
+  for (const part of earlier) {
+    if (OTHER_PERIOD_CUE.test(part)) pendingWork = false;
+    else if (WORK_DURATION_CUE.test(part)) pendingWork = true;
+  }
+  return pendingWork;
+}
+
+/** «до 15.10.2027» and «не позднее 30 ноября 2027», only for the works themselves. */
+export function deadlineDateFromText(text: string): string | null {
+  const normalized = normalizeScheduleText(text);
+  const numeric = /(?:до|не позднее)\s+(\d{1,2}[./]\d{1,2}[./]\d{4})/giu;
+  let match: RegExpExecArray | null;
+  while ((match = numeric.exec(normalized))) {
+    if (!deadlineContextOk(normalized, match.index, match[0].length)) continue;
+    const date = ruOrIsoDate(match[1]);
+    if (date) return date;
+  }
+  const word = /не позднее\s+(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(\d{4})/giu;
+  while ((match = word.exec(normalized))) {
+    if (!deadlineContextOk(normalized, match.index, match[0].length)) continue;
+    const month = MONTH_INDEX[match[2].toLocaleLowerCase("ru-RU")];
+    if (!month) continue;
+    const date = ruOrIsoDate(`${match[1]}.${month}.${match[3]}`);
+    if (date) return date;
   }
   return null;
 }
@@ -167,8 +277,8 @@ export function buildStagesFromEstimatePositions(
   const groups = [...sections.values()];
   const today = now.slice(0, 10);
   const weekendDays = options?.weekendDays ?? [];
-  const shiftsPerDay = options?.shiftsPerDay ?? 2;
-  const hoursPerShift = options?.hoursPerShift && options.hoursPerShift > 0 ? options.hoursPerShift : 11;
+  const shiftsPerDay = options?.shiftsPerDay ?? CLIENT_2X11_NO_WEEKENDS_SHIFT.personnelShiftsPerDay;
+  const hoursPerShift = options?.hoursPerShift && options.hoursPerShift > 0 ? options.hoursPerShift : CLIENT_2X11_NO_WEEKENDS_SHIFT.hoursPerShift;
   const lookups = options?.lookups ?? [];
   const normHourHints = options?.normHours ?? [];
   const anchor = period?.start ?? today;
@@ -278,7 +388,12 @@ export function buildStagesFromEstimatePositions(
     };
   });
   const namePhases = drafted.map((stage) => constructionPhaseInfo(stage.name, stage.sectionName ?? ""));
-  const types = drafted.map((stage) => workTypeHint(stage.name, stage.sectionName ?? ""));
+  const types = drafted.map((stage, index) => {
+    const byName = workTypeHint(stage.name, stage.sectionName ?? "");
+    if (byName !== "unknown") return byName;
+    const code = groups[index]?.positions.find((position) => position.isWorkItem)?.code ?? "";
+    return collectionWorkType(code) ?? "unknown";
+  });
   const placed = placeFronts(anchor, weekendDays, drafted, types);
   const scheduled = drafted.map((stage, index) => {
     const spot = placed[index];
@@ -378,6 +493,7 @@ function enforceTechnology(stages: GprStage[], types: WorkType[], weekendDays: n
 }
 
 function customerHourSplit(rows: CalcPosition[]): { labor: number; machine: number; operator: number } | null {
+  const labeled = rows.some((row) => typeof row.laborHours === "number" || typeof row.operatorHours === "number" || typeof row.machineHours === "number");
   let present = false;
   let labor = 0;
   let machine = 0;
@@ -394,6 +510,15 @@ function customerHourSplit(rows: CalcPosition[]): { labor: number; machine: numb
     if (typeof row.operatorHours === "number") {
       present = true;
       operator += row.operatorHours;
+    }
+    if (labeled || row.isWorkItem) continue;
+    const title = row.name.trim().toLocaleLowerCase("ru-RU");
+    if (/^зтм$|затраты труда машинистов/u.test(title)) {
+      present = true;
+      operator += row.quantity;
+    } else if (/^зт$|затраты труда рабочих/u.test(title)) {
+      present = true;
+      labor += row.quantity;
     }
   }
   return present ? { labor, machine, operator } : null;

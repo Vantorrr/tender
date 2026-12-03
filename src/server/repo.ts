@@ -33,7 +33,8 @@ import { canonicalUploadPath, deleteUpload, readUpload, resolveUploadPath } from
 import { recentPaymentId } from "@/lib/duplicate-click";
 import { supplyNeedKey } from "@/lib/supply-need";
 import { paymentAmountError, paymentTypeForSave } from "@/lib/money-payments";
-import { buildStagesFromEstimatePositions, calendarDurationDays, estimateStageBalance, GPR_DATES_MISSING, periodFromDocumentText } from "@/lib/estimate-stages";
+import { buildStagesFromEstimatePositions, deadlineDateFromText, estimateStageBalance, GPR_DATES_MISSING, periodFromDocumentText, scheduleDurationReading } from "@/lib/estimate-stages";
+import { CLIENT_2X11_NO_WEEKENDS_SHIFT } from "@/lib/resource-schedule-model";
 import { estimatePositionsLookBroken, isEstimateHourRow, isNumericUnit, isUnusableEstimateLine } from "@/lib/estimate-noise";
 import {
   GPR_CREW_FROM_FILE4,
@@ -2980,21 +2981,42 @@ function uploadedDocumentText(fileName: string, storedPath: string | undefined):
   return result.stdout.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 }
 
-function procurementScheduleWindow(data: AppData, procurement: { id: string }, today: string): { start: string; end: string } | null {
+function procurementScheduleText(data: AppData, procurement: { id: string }): string {
   const documents = data.documents.filter((document) => document.procurementId === procurement.id && (
     document.category === "tz" || document.category === "contract"
     || /тз|техническ|договор|контракт/iu.test(`${document.fileName} ${document.title}`)
   ));
-  const text = documents.flatMap((document) => [
+  return documents.flatMap((document) => [
     document.analyticalNote,
     ...document.citations.map((citation) => citation.text),
     uploadedDocumentText(document.fileName, document.storedPath),
   ]).join("\n");
+}
+
+function scheduleWindowFromText(text: string, today: string): { period: { start: string; end: string } | null; method: string | null } {
   const period = periodFromDocumentText(text);
-  if (period) return period;
-  const days = calendarDurationDays(text);
-  if (!days) return null;
-  return { start: today, end: addScheduleDays(today, days - 1) };
+  if (period) return { period, method: null };
+  const deadline = deadlineDateFromText(text);
+  if (deadline && deadline > today) {
+    return {
+      period: { start: today, end: deadline },
+      method: "Окончание взято из «до» или «не позднее». Начало — дата расчёта.",
+    };
+  }
+  const reading = scheduleDurationReading(text);
+  if (!reading) return { period: null, method: null };
+  return {
+    period: { start: today, end: addScheduleDays(today, reading.calendarDays - 1) },
+    method: reading.method,
+  };
+}
+
+function procurementScheduleWindow(data: AppData, procurement: { id: string }, today: string): { start: string; end: string } | null {
+  return scheduleWindowFromText(procurementScheduleText(data, procurement), today).period;
+}
+
+function procurementScheduleMethod(data: AppData, procurement: { id: string }, today: string): string | null {
+  return scheduleWindowFromText(procurementScheduleText(data, procurement), today).method;
 }
 
 function addScheduleDays(iso: string, days: number): string {
@@ -3202,7 +3224,7 @@ export function createProcurementSchedule(
       if (opts?.replaceUntagged && calendar) existing.calendar = calendar;
       else if (!existing.calendar && calendar) existing.calendar = calendar;
       existing.assumptions = withMissingDatesNote(
-        [...commercialScheduleNotes(derived), estimateStageBalance(draft?.positions ?? [], derived), manualDraftRowsNote(draft?.positions ?? [])].filter((note): note is string => Boolean(note)),
+        [...commercialScheduleNotes(derived), estimateStageBalance(draft?.positions ?? [], derived), manualDraftRowsNote(draft?.positions ?? []), procurementScheduleMethod(data, procurement, now.slice(0, 10))].filter((note): note is string => Boolean(note)),
         Boolean(period),
       );
       existing.scheduleLogic = "sections-fs-crew";
@@ -3252,7 +3274,7 @@ export function createProcurementSchedule(
       ...(calendar ? { calendar } : {}),
       ...(period ? { deadline: period } : {}),
       assumptions: withMissingDatesNote(derived.length
-        ? [...commercialScheduleNotes(derived), estimateStageBalance(draft?.positions ?? [], derived), manualDraftRowsNote(draft?.positions ?? [])].filter((note): note is string => Boolean(note))
+        ? [...commercialScheduleNotes(derived), estimateStageBalance(draft?.positions ?? [], derived), manualDraftRowsNote(draft?.positions ?? []), procurementScheduleMethod(data, procurement, now.slice(0, 10))].filter((note): note is string => Boolean(note))
         : [
             "Начальные даты — заготовка на один день. Срок ТЗ по строкам сметы не делится.",
             "Длительность появится, когда в смете есть объём и норма выработки (ОРЧ, труба, бурение, справочники смен).",
@@ -3473,7 +3495,7 @@ export function applyScheduleAcceleration(actorId: string, scheduleId: string, l
       if (stage.durationBasis !== "output_shift" && stage.durationBasis !== "site_daily") return stage;
       const next = applyLeverToStored(stage, lever);
       if (next === stage) return stage;
-      if (lever === "shift") return { ...next, shiftsPerDay: 2 };
+      if (lever === "shift") return { ...next, shiftsPerDay: CLIENT_2X11_NO_WEEKENDS_SHIFT.personnelShiftsPerDay };
       const previousLinks = stage.mechanismCount;
       const resources = (stage.resources ?? []).map((resource) => {
         if (resource.kind !== "equipment" || previousLinks == null || next.mechanismCount == null) return resource;
@@ -3487,8 +3509,8 @@ export function applyScheduleAcceleration(actorId: string, scheduleId: string, l
     if (lever === "shift") {
       item.calendar = {
         weekendDays,
-        hoursPerShift: item.calendar?.hoursPerShift ?? 11,
-        shiftsPerDay: 2,
+        hoursPerShift: item.calendar?.hoursPerShift ?? CLIENT_2X11_NO_WEEKENDS_SHIFT.hoursPerShift,
+        shiftsPerDay: CLIENT_2X11_NO_WEEKENDS_SHIFT.personnelShiftsPerDay,
         timezone: item.calendar?.timezone ?? "Asia/Krasnoyarsk",
       };
       if (calc?.resourceScheduleParams && calc.resourceScheduleParams.equipmentShiftsPerDay < 2) {

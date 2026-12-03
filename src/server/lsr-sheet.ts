@@ -357,6 +357,16 @@ type Form4Sheet = {
   totals: LsrTotalLine[];
 };
 
+function sheetLooksLikeCashflow(ws: ExcelJS.Worksheet): boolean {
+  const last = Math.min(ws.rowCount || 40, 40);
+  const width = Math.min(sheetWidth(ws), 12);
+  let text = "";
+  for (let row = 1; row <= last && text.length < 2000; row += 1) {
+    for (let col = 1; col <= width; col += 1) text += ` ${ownText(ws, row, col)}`;
+  }
+  return /бддс|движени\p{L}*\s+денежн/iu.test(text);
+}
+
 function parseForm4Worksheet(ws: ExcelJS.Worksheet): Form4Sheet | null {
   const columns = detectForm4(ws);
   const mentioned = sheetMentionsLocalEstimate(ws);
@@ -405,7 +415,9 @@ function parseForm4Worksheet(ws: ExcelJS.Worksheet): Form4Sheet | null {
     lookedLikeEstimate: true,
     reason: positions.length
       ? ""
-      : "шапка 15 граф найдена, но нет позиций с количеством и единицей",
+      : sheetLooksLikeCashflow(ws)
+        ? "это не локальная смета: лист похож на БДДС, позиции сметы не читались"
+        : "шапка 15 граф найдена, но нет позиций с количеством и единицей",
     statedTotalBase: summary.statedTotalBase,
     statedTotalCurrent: summary.statedTotalCurrent,
     totals: summary.totals,
