@@ -7,8 +7,12 @@ const GENERAL_TOPIC =
 const SANCTION =
   /пен\p{L}*|штраф|неустойк|удержан|односторонн|подсудност|арбитраж|аванс|коммерческ\p{L}*\s+кредит|оплат|порядок\s+расчет|гарант|санкц/iu;
 
-/** Drop a general clause that does not name a payment, penalty, refusal or court. */
+/** Payment, term, price and advance clauses stay even if they also mention materials or the environment. */
+const NEVER_HIDE = /оплат|порядок\s+(?:оплат|расчет)|цен[аыуе]|аванс|стоимость|срок/iu;
+
+/** Drop only an explicit ecology, supply or labor-safety clause with no financial wording. */
 export function isGeneralClauseWithoutSanction(text: string): boolean {
+  if (NEVER_HIDE.test(text)) return false;
   return GENERAL_TOPIC.test(text) && !SANCTION.test(text);
 }
 

@@ -5,6 +5,13 @@ import { Button } from "@/components/ui/button";
 import { deadlineView, gprUncrewedSummary, gprUnparkedMachinesSummary, shiftsForDeadline, type AccelerationLever } from "@/lib/commercial-packages";
 import type { GprSchedule } from "@/lib/types";
 
+/** Stages that have no counted duration. The heading count and the list are this same array. */
+export function stagesWithoutDuration<T extends { durationDays?: number | null; durationNote?: string | null; durationBasis?: string | null }>(
+  stages: T[],
+): T[] {
+  return stages.filter((stage) => !((stage.durationDays ?? 0) > 0) && Boolean(stage.durationNote || stage.durationBasis));
+}
+
 export function GprDeadlinePanel({
   schedule,
   onApply,
@@ -22,8 +29,7 @@ export function GprDeadlinePanel({
   const unparked = gprUnparkedMachinesSummary(schedule.stages);
   if (!view.applicable && !uncrewed && !unparked) return null;
   const withDuration = schedule.stages.filter((stage) => (stage.durationDays ?? 0) > 0);
-  const withoutDuration = schedule.stages.filter((stage) => !((stage.durationDays ?? 0) > 0) && (stage.durationNote || stage.durationBasis));
-  const noNormCount = withoutDuration.filter((stage) => (stage.durationNote ?? "").includes("Нет нормы выработки")).length;
+  const withoutDuration = stagesWithoutDuration(schedule.stages);
   return (
     <section className="mb-4 rounded-xl border border-[var(--tk-line)] bg-white/90 p-4" data-testid="gpr-deadline">
       <h2 className="text-sm font-semibold">Срок ТЗ и выработка</h2>
@@ -33,7 +39,7 @@ export function GprDeadlinePanel({
       {unparked ? <p className="mt-1 text-sm" data-testid="gpr-unparked">{unparked}</p> : null}
       {withoutDuration.length ? (
         <details className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2" data-testid="gpr-no-norm">
-          <summary className="cursor-pointer text-sm text-amber-900">{noNormCount ? `Этапы без нормы (${noNormCount})` : `Этапы без длительности (${withoutDuration.length})`}</summary>
+          <summary className="cursor-pointer text-sm text-amber-900">Этапы без нормы ({withoutDuration.length})</summary>
           <ul className="mt-2 space-y-1 text-xs text-amber-950">
             {withoutDuration.map((stage) => (
               <li key={stage.id}>{stage.workName ?? stage.name}. {stage.durationNote}</li>

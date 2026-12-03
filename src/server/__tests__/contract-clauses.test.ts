@@ -1,7 +1,7 @@
 import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 import { analysisFromDocx, contractConditionLines, parseDocxBuffer, parseDocxNumberedParagraphs } from "@/server/docx-parse";
-import { formatRiskClauseLabel } from "@/lib/contract-remarks";
+import { formatRiskClauseLabel, isGeneralClauseWithoutSanction } from "@/lib/contract-remarks";
 import {
   assembleContractClauses,
   isProgramContractText,
@@ -363,10 +363,23 @@ describe("contract clauses from the source document", () => {
       { text: "Оплата производится в течение 15 рабочих дней за поставленные материально-технические ресурсы.", clause: "6.2" },
     ]);
     expect(payment.remarks.some((remark) => remark.text.startsWith("Срок и порядок оплаты"))).toBe(true);
-    expect(contractConditionLines([
+    expect(isGeneralClauseWithoutSanction("Порядок оплаты за материально-технические ресурсы согласуется отдельно.")).toBe(false);
+    expect(isGeneralClauseWithoutSanction("Цена работ включает охрану окружающей среды на площадке.")).toBe(false);
+    expect(isGeneralClauseWithoutSanction("Аванс перечисляется на охрану труда до начала работ.")).toBe(false);
+    expect(isGeneralClauseWithoutSanction("Срок поставки материально-технических ресурсов составляет 10 дней.")).toBe(false);
+    const kept = parseContractParagraphs([
+      { text: "Порядок оплаты за материально-технические ресурсы согласуется отдельно.", clause: "6.3" },
+      { text: "Аванс перечисляется на охрану труда до начала работ.", clause: "7.1" },
+    ]);
+    expect(kept.remarks.map((remark) => remark.clause).sort()).toEqual(["6.3", "7.1"]);
+    const lines = contractConditionLines([
       { index: 1, text: "Срок действия договора — 24 мес. с даты подписания.", clause: "2.1", ilvl: 1, section: "СРОКИ", toc: false, comment: false },
       { index: 2, text: "Срок выполнения работ составляет 12 мес. с даты начала и до полного окончания.", clause: "3.1", ilvl: 1, section: "СРОКИ", toc: false, comment: false },
-    ]).map((item) => item.line).join("\n")).toMatch(/п\. 3\.1:.*окончания/);
+    ]);
+    expect(lines.map((item) => item.line).join("\n")).toMatch(/п\. 3\.1:.*окончания/);
+    expect(contractConditionLines([
+      { index: 3, text: "Срок выполнения работ — один год. Затем начинается гарантийный период на объекте.", clause: "3.2", ilvl: 1, section: "СРОКИ", toc: false, comment: false },
+    ])[0]?.sentence).toBe("Срок выполнения работ — один год.");
     const label = formatRiskClauseLabel(["4.1", "4.2", "10.1", "11.3.1", "14.8", "24.16"].map((number) => `${number} · РАЗДЕЛ`).join("; "));
     expect(label).toBe("4.1, 4.2, 10.1, 11.3.1 и ещё 2");
     expect(label.split(" и ещё ")[0].match(/\d+(?:\.\d+)*/g)?.length).toBe(4);

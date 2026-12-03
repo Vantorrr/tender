@@ -333,7 +333,7 @@ const CONDITION_TOPICS: Array<{ pattern: RegExp }> = [
 ];
 
 function abbreviationPeriod(prefix: string): boolean {
-  return /(?:^|\s)(?:[а-яёa-z]{1,3}|раб|мес|руб|тыс|шт|чел|кв)\.$/iu.test(prefix.slice(-12));
+  return /(?:^|[\s(])(?:(?:[кт])\.[дпе]|раб|мес|руб|тыс|шт|чел|кв|см|мм|стр|коп|ул|п|г|д|ст)\.$/iu.test(prefix.slice(-16));
 }
 
 function firstConditionSentence(text: string): string {
