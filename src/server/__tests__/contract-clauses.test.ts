@@ -217,4 +217,69 @@ describe("contract clauses from the source document", () => {
     expect(refusal?.sourceExcerpt.length).toBeLessThanOrEqual(901);
     expect(review.remarks.some((remark) => remark.sourceExcerpt.trim() === tail || remark.sourceExcerpt.trim() === "Нарушение" || remark.sourceExcerpt.trim() === "Неустойка")).toBe(false);
   });
+
+  it("keeps a same-level numbered clause separate and does not match a penalty across a sentence", () => {
+    const clauses = assembleContractClauses([
+      { text: "Подрядчик уплачивает пеню 0,1% за каждый день.", clause: "21.1", ilvl: 1 },
+      { text: "в случае просрочки заказчик отдельно уплачивает пеню 0,2% за каждый день.", clause: "21.2", ilvl: 1 },
+      { text: "- подлежащего зачету авансового платежа,", ilvl: null },
+      { text: "А) Заказчик вправе отказаться от договора в одностороннем порядке.", clause: "21.3", ilvl: 1 },
+    ]);
+    const review = parseContractParagraphs(clauses);
+    const penalty = review.remarks.find((remark) => remark.text.startsWith("Штраф или пеня"));
+    const advance = review.remarks.find((remark) => remark.text === "Аванс");
+    const refusal = review.remarks.find((remark) => remark.text.startsWith("Право одностороннего"));
+    expect(penalty?.clause).toContain("21.1");
+    expect(penalty?.clause).toContain("21.2");
+    expect(penalty?.sourceExcerpt).toBe("Подрядчик уплачивает пеню 0,1% за каждый день.");
+    expect(advance?.sourceExcerpt.startsWith("в случае просрочки")).toBe(true);
+    expect(advance?.sourceExcerpt).toContain("подлежащего зачету авансового платежа");
+    expect(refusal?.clause).toBe("21.3");
+    expect(refusal?.sourceExcerpt.startsWith("А)")).toBe(true);
+    const split = parseContractParagraphs(assembleContractClauses([
+      { text: "Договор предусматривает штраф за брак. Оплата производится за каждый день работы бригады на объекте.", clause: "4.1", ilvl: 1 },
+    ]));
+    expect(split.remarks.some((remark) => remark.text.startsWith("Штраф или пеня"))).toBe(false);
+    const choice = parseContractParagraphs([
+      { text: "Оплата производится в течение 15 рабочих дней после приёмки.", clause: "6.1" },
+      { text: "Оплата производится в течение 10 рабочих дней. [10 рабочих дней / 30 календарных дней]", clause: "6.2" },
+    ]);
+    const payment = choice.remarks.find((remark) => remark.text.startsWith("Срок и порядок оплаты"));
+    expect(payment?.text).toMatch(/Нужно выбрать/);
+    expect(payment?.sourceExcerpt).toContain("[10 рабочих дней");
+    expect(payment?.clause).toContain("6.1");
+    expect(payment?.clause).toContain("6.2");
+  });
+
+  it("reads numbering from the paragraph style and keeps a linked sentence", async () => {
+    const sentence = "Подрядчик уплачивает пеню 0,1% за каждый день просрочки.";
+    const document = `<?xml version="1.0" encoding="UTF-8"?>
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+        <w:p><w:pPr><w:pStyle w:val="Clause"/></w:pPr>
+          <w:r><w:t>${sentence}</w:t></w:r>
+          <w:hyperlink w:anchor="_Toc99"><w:r><w:t> см. раздел</w:t></w:r></w:hyperlink>
+        </w:p>
+      </w:body></w:document>`;
+    const numbering = `<?xml version="1.0" encoding="UTF-8"?>
+      <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:abstractNum w:abstractNumId="0">
+          <w:lvl w:ilvl="0"><w:start w:val="1"/><w:lvlText w:val="%1."/></w:lvl>
+          <w:lvl w:ilvl="1"><w:start w:val="1"/><w:lvlText w:val="%1.%2."/></w:lvl>
+        </w:abstractNum>
+        <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+      </w:numbering>`;
+    const styles = `<?xml version="1.0" encoding="UTF-8"?>
+      <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:style w:type="paragraph" w:styleId="Clause"><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="1"/></w:numPr></w:pPr></w:style>
+      </w:styles>`;
+    const zip = new JSZip();
+    zip.file("word/document.xml", document);
+    zip.file("word/numbering.xml", numbering);
+    zip.file("word/styles.xml", styles);
+    const rows = await parseDocxNumberedParagraphs(Buffer.from(await zip.generateAsync({ type: "nodebuffer" })));
+    expect(rows?.[0]?.toc).toBe(false);
+    expect(rows?.[0]?.clause).toBe("1.1");
+    const review = parseContractParagraphs(assembleContractClauses(rows ?? []));
+    expect(review.remarks.find((remark) => remark.text.startsWith("Штраф или пеня"))?.sourceExcerpt).toContain(sentence);
+  });
 });

@@ -24,7 +24,7 @@ type Rule = {
 const RULES: Rule[] = [
   {
     id: "penalty-daily",
-    pattern: /(?:штраф|неустойк|пен\p{L}*)[\s\S]{0,500}?(?:в\s+сутки|за\s+каждый\s+день)|(?:в\s+сутки|за\s+каждый\s+день)[\s\S]{0,500}?(?:штраф|неустойк|пен)|0,\d+\s*%[\s\S]{0,160}?за\s+каждый\s+день/iu,
+    pattern: /(?:штраф|неустойк|пен\p{L}*)[^.\n]{0,220}(?:в\s+сутки|за\s+каждый\s+день)|(?:в\s+сутки|за\s+каждый\s+день)[^.\n]{0,120}(?:штраф|неустойк|пен)|0,\d+\s*%\s*за\s+каждый\s+день/iu,
     text: "Штраф или пеня со ставкой в сутки",
     severity: "high",
   },
@@ -129,7 +129,7 @@ function sectionTitle(text: string): string {
 }
 
 function isTail(text: string): boolean {
-  return /^[-–—−•·▪◦]\s*/u.test(text) || /^[а-яё]\)/iu.test(text);
+  return /^[-–—−•·▪◦]\s*/u.test(text) || /^[а-яё]\)/u.test(text);
 }
 
 function decimalClause(value: string | null | undefined): string | null {
@@ -188,13 +188,14 @@ export function assembleContractClauses(rows: ClauseRow[]): ContractParagraph[] 
     }
     const tail = Boolean(text && isTail(text));
     const lowerFragment = Boolean(text && /^[а-яё]/u.test(text));
-    if (current && text && (tail || (numbered && lowerFragment))) {
-      current.parts.push({ text, ...(numbered ? { clause: numbered } : {}) });
-      continue;
-    }
-    if (numbered) {
+    const deeper = Boolean(numbered && current && row.ilvl != null && current.ilvl != null && row.ilvl > current.ilvl);
+    if (numbered && !(deeper && (tail || lowerFragment))) {
       flush();
       current = { clause: numbered, section, ilvl: row.ilvl ?? null, parts: text ? [{ text, clause: numbered }] : [] };
+      continue;
+    }
+    if (current && text && (tail || lowerFragment || (deeper && numbered))) {
+      current.parts.push({ text, ...(numbered ? { clause: numbered } : {}) });
       continue;
     }
     if (current && text && (current.ilvl != null || lowerFragment)) {
@@ -257,16 +258,22 @@ export async function reviewContractText(
 
 function pointsFor(rule: Rule, paragraph: ContractParagraph): string[] {
   const parts = paragraph.parts?.length ? paragraph.parts : [{ text: paragraph.text, clause: paragraph.clause }];
-  const own = [...new Set(parts.flatMap((part) => (part.clause && rule.pattern.test(part.text) ? [part.clause] : [])))];
-  if (own.length) return own;
+  const hits: string[] = [];
   let accumulated = "";
   let last = paragraph.clause;
+  let spanned = false;
   for (const part of parts) {
+    if (part.clause && rule.pattern.test(part.text)) hits.push(part.clause);
     accumulated = accumulated ? `${accumulated} ${part.text}` : part.text;
     if (part.clause) last = part.clause;
-    if (rule.pattern.test(accumulated) && last) return [last];
+    if (!spanned && rule.pattern.test(accumulated) && last) {
+      hits.push(last);
+      spanned = true;
+    }
   }
-  return last ? [last] : [];
+  const unique = [...new Set(hits)];
+  if (unique.length) return unique;
+  return last && rule.pattern.test(paragraph.text) ? [last] : [];
 }
 
 function clauseLabel(points: string[], section?: string): string {
@@ -309,12 +316,15 @@ export function parseContractParagraphs(paragraphs: ContractParagraph[]): RiskPa
       if (rule.id.startsWith("penalty") && penaltyTaken) continue;
       if (rule.id.startsWith("penalty")) penaltyTaken = true;
       const label = clauseLabel(pointsFor(rule, paragraph), paragraph.section);
+      const choice = needsCustomerChoice(paragraph.text);
       let group = groups.get(rule.id);
       if (!group) {
-        group = { rule, choice: false, labels: [], quote: paragraph.text, order: order++ };
+        group = { rule, choice, labels: [], quote: paragraph.text, order: order++ };
         groups.set(rule.id, group);
+      } else if (choice && !group.choice) {
+        group.choice = true;
+        group.quote = paragraph.text;
       }
-      if (needsCustomerChoice(paragraph.text)) group.choice = true;
       if (label && !group.labels.includes(label)) group.labels.push(label);
     }
   }

@@ -135,11 +135,50 @@ function paragraphRawText(block: string): string {
 }
 
 function paragraphLooksLikeToc(block: string, text: string): boolean {
-  if (/w:val="[^"]*TOC/iu.test(block)) return true;
-  if (/w:anchor="_Toc/iu.test(block)) return true;
+  if (/<w:pStyle\b[^>]*w:val="[^"]*TOC/iu.test(block)) return true;
   if (/<w:instrText\b[^>]*>[^<]*\bTOC\b/iu.test(block)) return true;
-  if (/\t\s*\d{1,4}\s*$/u.test(text)) return true;
-  return isTableOfContentsLine(text);
+  if (isTableOfContentsLine(text)) return true;
+  const short = text.trim().length > 0 && text.trim().length < 120 && !/[.!?].{12,}/u.test(text);
+  if (!short) return false;
+  if (/w:anchor="_Toc/iu.test(block) && /\d{1,4}\s*$/u.test(text.trim())) return true;
+  return /\t\s*\d{1,4}\s*$/u.test(text);
+}
+
+type StyleNumbering = { ilvl: number; numId: string; basedOn?: string };
+
+function styleNumberingMap(xml: string): Map<string, StyleNumbering> {
+  const styles = new Map<string, StyleNumbering>();
+  for (const block of xml.match(/<w:style\b[\s\S]*?<\/w:style>/g) ?? []) {
+    const styleId = xmlAttr(block, "style", "styleId");
+    if (!styleId) continue;
+    const basedOn = xmlAttr(block, "basedOn");
+    const props = block.match(/<w:pPr\b[\s\S]*?<\/w:pPr>/u)?.[0] ?? "";
+    const numPr = props.match(/<w:numPr\b[\s\S]*?<\/w:numPr>/u)?.[0] ?? "";
+    const numId = numPr ? xmlAttr(numPr, "numId") : null;
+    styles.set(styleId, {
+      ilvl: Number(xmlAttr(numPr, "ilvl") ?? "0"),
+      numId: numId && numId !== "0" ? numId : "",
+      ...(basedOn ? { basedOn } : {}),
+    });
+  }
+  const resolved = new Map<string, { ilvl: number; numId: string }>();
+  const visit = (styleId: string, seen: Set<string>): { ilvl: number; numId: string } | null => {
+    if (resolved.has(styleId)) return resolved.get(styleId) ?? null;
+    if (seen.has(styleId)) return null;
+    seen.add(styleId);
+    const style = styles.get(styleId);
+    if (!style) return null;
+    if (style.numId) {
+      const found = { ilvl: style.ilvl, numId: style.numId };
+      resolved.set(styleId, found);
+      return found;
+    }
+    const parent = style.basedOn ? visit(style.basedOn, seen) : null;
+    if (parent) resolved.set(styleId, parent);
+    return parent;
+  };
+  for (const styleId of styles.keys()) visit(styleId, new Set());
+  return resolved;
 }
 
 /**
@@ -153,7 +192,9 @@ export async function parseDocxNumberedParagraphs(buf: Buffer): Promise<Numbered
     if (!docFile) return null;
     const xml = await docFile.async("string");
     const numberingXml = await zip.file("word/numbering.xml")?.async("string") ?? "";
+    const stylesXml = await zip.file("word/styles.xml")?.async("string") ?? "";
     const definitions = parseNumberingDefinitions(numberingXml);
+    const styleNumbers = styleNumberingMap(stylesXml);
     const counters = new Map<string, Array<number | undefined>>();
     const blocks = xml.match(/<w:p[\s>][\s\S]*?<\/w:p>/g) ?? [];
     const paragraphs: NumberedDocxParagraph[] = [];
@@ -161,9 +202,11 @@ export async function parseDocxNumberedParagraphs(buf: Buffer): Promise<Numbered
     for (const block of blocks) {
       const props = block.match(/<w:pPr\b[\s\S]*?<\/w:pPr>/u)?.[0] ?? "";
       const numPr = props.match(/<w:numPr\b[\s\S]*?<\/w:numPr>/u)?.[0] ?? "";
-      const ilvl = numPr ? Number(xmlAttr(numPr, "ilvl") ?? "0") : null;
-      const numId = numPr ? xmlAttr(numPr, "numId") : null;
-      const comment = /comment/i.test(xmlAttr(props, "pStyle") ?? "");
+      const styleId = xmlAttr(props, "pStyle");
+      const styleNum = !numPr && styleId ? styleNumbers.get(styleId) : undefined;
+      const ilvl = numPr ? Number(xmlAttr(numPr, "ilvl") ?? "0") : styleNum ? styleNum.ilvl : null;
+      const numId = numPr ? xmlAttr(numPr, "numId") : styleNum?.numId ?? null;
+      const comment = /comment/i.test(styleId ?? "");
       const raw = paragraphRawText(block);
       const text = raw.replace(/[ \t\r\n]+/gu, " ").trim();
       const toc = !comment && paragraphLooksLikeToc(block, raw);
