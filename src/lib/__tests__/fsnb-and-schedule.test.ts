@@ -81,10 +81,13 @@ describe("rate cipher and schedule text", () => {
       method: "90 рабочих дней пересчитаны в 126 календарных: × 7/5, пятидневная неделя.",
     });
     expect(scheduleDurationReading("5 месяцев с даты подписания.")).toMatchObject({ calendarDays: 150 });
+    expect(scheduleDurationReading("5 месяцев с даты подписания договора.")).toMatchObject({ calendarDays: 150 });
     expect(scheduleDurationReading("5 месяцев с даты подписания.")?.method).toMatch(/30 дней/);
     expect(deadlineDateFromText("Срок работ до 15.10.2027.")).toBe("2027-10-15");
     expect(deadlineDateFromText("Окончание не позднее 30 ноября 2027 г.")).toBe("2027-11-30");
     expect(deadlineDateFromText("Срок подачи заявки не позднее 15 ноября 2026 г.")).toBeNull();
+    expect(deadlineDateFromText("Срок подачи заявок до 01.11.2026. Срок работ до 15.10.2027.")).toBe("2027-10-15");
+    expect(deadlineDateFromText("Срок работ до 15.10.2027. Срок подачи заявок не позднее 01.11.2026.")).toBe("2027-10-15");
     expect(scheduleDurationReading("Оплата в течение 60 календарных дней после приемки.")).toBeNull();
     expect(scheduleDurationReading("Заявки рассматриваются в течение 10 календарных дней. Срок выполнения работ составляет 90 календарных дней.")?.calendarDays).toBe(90);
     expect(scheduleDurationReading("Договор действует 12 месяцев с даты подписания. Срок выполнения работ — 90 календарных дней.")?.calendarDays).toBe(90);

@@ -146,7 +146,7 @@ export function scheduleDurationReading(text: string): ScheduleDurationReading |
         };
       }
       const months = /(\d{1,3})\s+месяц/iu.exec(part);
-      const contractLife = /договор|действует|срок\s+действи/iu.test(part);
+      const contractLife = /действует|срок\s+действи/iu.test(part);
       if (!signingMonths && months && /подписан/iu.test(part) && !contractLife) {
         const count = Number(months[1]);
         const calendarDays = count * 30;
@@ -165,10 +165,30 @@ export function calendarDurationDays(text: string): number | null {
   return scheduleDurationReading(text)?.calendarDays ?? null;
 }
 
+/** The clause that holds the date, not the neighboring sentence. */
 function deadlineContextOk(text: string, index: number, length: number): boolean {
-  const around = text.slice(Math.max(0, index - 80), index + length + 20);
-  if (OTHER_PERIOD_CUE.test(around)) return false;
-  return WORK_DURATION_CUE.test(around) || /окончан/iu.test(around);
+  const sentenceStart = Math.max(
+    text.lastIndexOf("\n", index - 1),
+    text.lastIndexOf(".", index - 1),
+    text.lastIndexOf("!", index - 1),
+    text.lastIndexOf("?", index - 1),
+  ) + 1;
+  const after = text.slice(index + length);
+  const right = [".", "!", "?", "\n", ";", ","].reduce((nearest, mark) => {
+    const at = after.indexOf(mark);
+    return at >= 0 && at < nearest ? at : nearest;
+  }, after.length);
+  const clauseStart = Math.max(sentenceStart, text.lastIndexOf(";", index - 1) + 1, text.lastIndexOf(",", index - 1) + 1);
+  const clause = text.slice(clauseStart, index + length + right).trim();
+  if (OTHER_PERIOD_CUE.test(clause)) return false;
+  if (WORK_DURATION_CUE.test(clause) || /окончан/iu.test(clause)) return true;
+  const earlier = text.slice(sentenceStart, clauseStart).split(/[;,]\s*/u);
+  let pendingWork = false;
+  for (const part of earlier) {
+    if (OTHER_PERIOD_CUE.test(part)) pendingWork = false;
+    else if (WORK_DURATION_CUE.test(part)) pendingWork = true;
+  }
+  return pendingWork;
 }
 
 /** «до 15.10.2027» and «не позднее 30 ноября 2027», only for the works themselves. */
