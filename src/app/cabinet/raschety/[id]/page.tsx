@@ -1248,7 +1248,7 @@ export default function RaschetDetailPage() {
                     <div className="mt-1 text-sm font-semibold">{value}</div>
                   </div>
                 ))}
-                {calc.kind === "resource_draft" ? (
+                {calc.kind === "resource_draft" && !companyCostMissing ? (
                   <div className="lg:col-span-4">
                     <EconomicsLinesEditor
                       key={`${calc.id}:${calc.updatedAt}:committee`}
@@ -1951,6 +1951,9 @@ export default function RaschetDetailPage() {
           <h2 className="font-[family-name:var(--font-display)] text-base">
             Сводка расчёта
           </h2>
+          {companyCostMissing ? (
+            <p className="mt-3 text-sm" data-testid="cost-not-calculated">Себестоимость не рассчитана: нет собственных расценок</p>
+          ) : (
           <div className="mt-3">
             <EconomicsLinesEditor
               key={`${calc.id}:${calc.updatedAt}:summary`}
@@ -1961,6 +1964,8 @@ export default function RaschetDetailPage() {
               onSaved={refresh}
             />
           </div>
+          )}
+          {!companyCostMissing ? (
           <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-3">
             <div>Себестоимость с накладными: {officialMoneyText(calc.costSummary.C0, missingRateCount, Boolean(calc.costSummary.totalsIncomplete), companyCostMissing ? customerTotal : null)}</div>
             <div>Полная себестоимость: {officialMoneyText(calc.costSummary.C, missingRateCount, Boolean(calc.costSummary.totalsIncomplete), companyCostMissing ? customerTotal : null)}</div>
@@ -1988,6 +1993,7 @@ export default function RaschetDetailPage() {
                 : "—"}
             </div>
           </dl>
+          ) : null}
           <p className="mt-2 text-xs text-[var(--tk-muted)]">
             Северные надбавки учитываются только по подтверждённым статьям.
           </p>

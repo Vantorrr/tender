@@ -225,19 +225,28 @@ export function customerOrientationText(footer: CustomerEstimateFooter | null, f
     part("лимитированные", footer?.limited),
   ].filter((item): item is string => Boolean(item));
   const directSplit = footer?.laborPay != null && footer.machines != null && footer.materials != null;
-  const base = directSplit
-    ? (footer?.laborPay ?? 0) + (footer?.machines ?? 0) + (footer?.materials ?? 0)
-    : footer?.direct ?? null;
-  const tailReady = footer?.overhead != null && footer.profit != null && footer.limited != null;
-  const check = base == null || !tailReady
-    ? " Прямые или лимитированный блок в итоге не выделены полностью, сверка разбивки с итогом не делается."
+  const componentSum = directSplit
+    ? Math.round(((footer?.laborPay ?? 0) + (footer?.machines ?? 0) + (footer?.materials ?? 0)) * 100) / 100
+    : null;
+  const componentGap = componentSum != null && footer?.direct != null
+    ? Math.round((componentSum - footer.direct) * 100) / 100
+    : null;
+  const componentNote = componentGap == null
+    ? " ОТ, ЭМ и материалы в блоке «В том числе» не выделены полностью, сверка этой разбивки с прямыми не делается."
+    : componentGap === 0
+      ? " ОТ + ЭМ + материалы сходятся с прямыми."
+      : ` ОТ + ЭМ + материалы ${formatMoney(componentSum)}, прямые ${formatMoney(footer?.direct)}, расхождение ${formatMoney(componentGap)}. ФОТ может включать оплату труда машинистов, уже входящую в машины.`;
+  const tailReady = footer?.direct != null && footer.overhead != null && footer.profit != null && footer.limited != null;
+  const tailNote = !tailReady
+    ? ""
     : (() => {
-        const sum = Math.round((base + (footer?.overhead ?? 0) + (footer?.profit ?? 0) + (footer?.limited ?? 0)) * 100) / 100;
+        const sum = Math.round(((footer?.direct ?? 0) + (footer?.overhead ?? 0) + (footer?.profit ?? 0) + (footer?.limited ?? 0)) * 100) / 100;
         const gap = Math.round((sum - total) * 100) / 100;
         return gap === 0
-          ? " Сумма разбивки сходится с итогом сметы."
-          : ` Сумма разбивки ${formatMoney(sum)}, расхождение с итогом ${formatMoney(gap)}.`;
+          ? " Прямые, накладные, прибыль и лимитированные сходятся с итогом сметы."
+          : ` Прямые, накладные, прибыль и лимитированные ${formatMoney(sum)}, расхождение с итогом ${formatMoney(gap)}.`;
       })();
+  const check = `${componentNote}${tailNote}`;
   return `Ориентир по смете заказчика (не себестоимость): ${formatMoney(total)}${parts.length ? `. ${parts.join(", ")}` : ""}.${check} Это оценка по смете заказчика, не расчёт по ценам компании.`;
 }
 

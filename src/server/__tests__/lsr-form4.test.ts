@@ -414,11 +414,11 @@ describe("form 4 local estimate", () => {
     expect(text).toMatch(/ОТ/);
     expect(text).toMatch(/ЭМ/);
     expect(text).toMatch(/материалы/);
-    expect(text).toMatch(/Сумма разбивки сходится/);
+    expect(text).toMatch(/сходятся с итогом сметы/);
     expect(customerOrientationText({
       direct: 100, laborPay: null, machines: null, materials: null,
       overhead: 10, profit: 5, limited: 3, grand: 118,
-    }, null)).toMatch(/Сумма разбивки сходится/);
+    }, null)).toMatch(/сходятся с итогом сметы/);
     expect(customerOrientationText({
       direct: null, laborPay: null, machines: null, materials: null,
       overhead: 10, profit: 5, limited: 3, grand: 118,
@@ -526,6 +526,72 @@ describe("form 4 local estimate", () => {
     expect(trench?.durationDays ?? 0).toBe(0);
     expect(trench?.durationNote).toMatch(/ЗТм/);
     expect(trench?.durationNote ?? "").not.toMatch(/514|22423/);
+  });
+
+  it("reads a volume formula with a sum inside the divisor and does not drop the position", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("ЛСР");
+    put(ws, 1, [[1, "Форма 4я"], [2, "ЛОКАЛЬНАЯ СМЕТА № 12"]]);
+    put(ws, 3, [[2, "Шифр"], [3, "Объем"], [11, "Количество"]]);
+    put(ws, 4, Array.from({ length: 15 }, (_, index) => [index + 1, index + 1] as [number, number]));
+    put(ws, 6, [[1, 75], [2, "ФирЕР33-04-009-06"], [3, "0,321 / (141+180)/1000"], [12, 40000], [15, 28.4]]);
+    put(ws, 7, [[2, "Устройство покрытия"], [3, "1000 м2"]]);
+    ws.getCell(8, 1).value = 76;
+    ws.getCell(8, 2).value = "ФирЕР33-04-009-06";
+    ws.getCell(8, 3).value = { formula: "0.15/(10+20)/100", result: 0.00005 };
+    ws.getCell(8, 12).value = 15000;
+    ws.getCell(8, 15).value = 8;
+    put(ws, 9, [[2, "Устройство покрытия второе"], [3, "10 м"]]);
+    put(ws, 10, [[1, 77], [2, "ФирЕР06-01-001-01"], [11, 2], [12, 8000], [15, 4]]);
+    put(ws, 11, [[2, "Бетонная работа"], [3, "100 м3 бетона, бутобетона и железобетона в деле"]]);
+    const report = await inspectLsrWorkbook(Buffer.from(await wb.xlsx.writeBuffer()));
+    const written = report.positions.find((row) => row.currentTotal === 40000);
+    expect(written).toMatchObject({ code: "ФирЕР33-04-009-06", normQuantity: 0.321, quantity: 321, laborHours: 28.4, unit: "м2" });
+    const calculated = report.positions.find((row) => row.currentTotal === 15000);
+    expect(calculated).toMatchObject({ normQuantity: 0.15, quantity: 1.5, laborHours: 8 });
+    const concrete = report.positions.find((row) => row.name === "Бетонная работа");
+    expect(concrete).toMatchObject({ normQuantity: 2, quantity: 200, currentTotal: 8000 });
+    expect(report.positions.some((row) => row.quantity === 100 || row.quantity === 10000)).toBe(false);
+  });
+
+  it("reads payroll, machines and materials from the including block and shows the overlap", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("ЛСР");
+    put(ws, 1, [[1, "Форма 4я"], [2, "ЛОКАЛЬНАЯ СМЕТА № 13"]]);
+    put(ws, 3, [[2, "Шифр"], [3, "Объем"]]);
+    put(ws, 4, Array.from({ length: 15 }, (_, index) => [index + 1, index + 1] as [number, number]));
+    put(ws, 6, [[1, 1], [2, "ФЕР01-01-001"], [3, "1"], [12, 1000]]);
+    put(ws, 7, [[2, "Работа"], [3, "м"]]);
+    put(ws, 8, [[2, "Итого"], [12, 1600]]);
+    put(ws, 9, [[2, "В том числе:"]]);
+    put(ws, 10, [[2, "111% ФОТ (от 100) (Поз. 1)"], [12, 999]]);
+    put(ws, 11, [[2, "ФОТ"], [12, 137]]);
+    put(ws, 12, [[2, "Эксплуатация машин"], [12, 234]]);
+    put(ws, 13, [[2, "Материалы"], [12, 833]]);
+    put(ws, 14, [[2, "Накладные расходы"], [12, 400]]);
+    put(ws, 15, [[2, "Сметная прибыль"], [12, 200]]);
+    put(ws, 16, [[2, "ВЗиС"], [12, 0]]);
+    put(ws, 17, [[2, "ВСЕГО по смете"], [12, 1600]]);
+    const report = await inspectLsrWorkbook(Buffer.from(await wb.xlsx.writeBuffer()));
+    expect(report.positions).toHaveLength(1);
+    expect(report.totals.find((line) => line.key === "fot")?.current).toBe(137);
+    expect(report.totals.find((line) => line.key === "machines")?.current).toBe(234);
+    expect(report.totals.find((line) => line.key === "materials")?.current).toBe(833);
+    expect(report.totals.find((line) => line.key === "fot")?.current).not.toBe(999);
+    const footer = {
+      direct: report.totals.find((line) => line.key === "direct")?.current ?? null,
+      laborPay: report.totals.find((line) => line.key === "fot")?.current ?? null,
+      machines: report.totals.find((line) => line.key === "machines")?.current ?? null,
+      materials: report.totals.find((line) => line.key === "materials")?.current ?? null,
+      overhead: report.totals.find((line) => line.key === "overhead")?.current ?? null,
+      profit: report.totals.find((line) => line.key === "profit")?.current ?? null,
+      limited: report.totals.find((line) => line.key === "limited")?.current ?? null,
+      grand: report.statedTotalCurrent,
+    };
+    const text = customerOrientationText(footer, null) ?? "";
+    expect(text).toMatch(/не себестоимость/);
+    expect(text).toMatch(/уже входящую в машины/);
+    expect(text).toMatch(/расхождение/);
   });
 
   it("keeps a grouped volume and a name that only starts like a cipher", async () => {

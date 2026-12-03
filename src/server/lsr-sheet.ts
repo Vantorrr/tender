@@ -103,6 +103,15 @@ function ownText(ws: ExcelJS.Worksheet, row: number, col: number): string {
   return "";
 }
 
+/** Volume text. A formula cell keeps the written expression, not the tiny evaluated result. */
+function readVolumeText(ws: ExcelJS.Worksheet, row: number, col: number): string {
+  const value = ws.getRow(row).getCell(col).value;
+  if (value && typeof value === "object" && "formula" in value && typeof value.formula === "string" && value.formula.trim()) {
+    return value.formula.replace(/^=/, "").trim();
+  }
+  return ownText(ws, row, col).replace(/^=/, "").trim();
+}
+
 function columnText(ws: ExcelJS.Worksheet, row: number, col: number): string {
   return [0, 1]
     .map((offset) => ownText(ws, row + offset, col))
@@ -189,8 +198,9 @@ function footerKey(label: string): LsrTotalLine["key"] | null {
   if (/итого прямые затраты/u.test(text)) return "direct";
   if (/материалы(?:\s|$)|материальн\p{L}*\s+ресурс|стоимость материал/u.test(text)) return "materials";
   if (/эксплуатац\p{L}*\s+машин/u.test(text) && !/оплат/u.test(text)) return "machines";
+  if (/%/.test(text) && /фот/u.test(text)) return null;
   if (/оплат\p{L}*\s+труд/u.test(text) && !/машин/u.test(text)) return "fot";
-  if (/^фот(?:\s|$)|фонд оплаты труда/u.test(text)) return "fot";
+  if (/(?:^|\s)фот(?:\s|$)|фонд оплаты труда/u.test(text)) return "fot";
   if (/накладн/u.test(text)) return "overhead";
   if (/сметн\p{L}*\s+прибыл/u.test(text)) return "profit";
   if (/взис|временн\p{L}*\s+(?:здан|сооруж)|зимн|снегоборьб|автодорог|автомобильн\p{L}*\s+дорог|север/u.test(text)) return "limited";
@@ -405,9 +415,12 @@ function parseForm4Worksheet(ws: ExcelJS.Worksheet): Form4Sheet | null {
 /** «100 м3» and «10 м» are the norm unit, not a quantity written on the name row. */
 function isNormUnitOnly(text: string): boolean {
   const trimmed = text.replace(/\s+/g, " ").trim();
-  const match = trimmed.match(/^(\d+)\s+(.+)$/u);
-  if (!match || !looksLikeUnit(trimmed) || !looksLikeUnit(match[2])) return false;
-  return !/\d/u.test(match[2].replace(/м\s*[23²³]/giu, "м"));
+  const match = trimmed.match(/^(\d+)\s+(\S.*)$/u);
+  if (!match) return false;
+  const rest = match[2].replace(/м\s*[23²³]/giu, "м");
+  if (/\d/u.test(rest)) return false;
+  if (/^м(?:[23²³])?\b/iu.test(match[2])) return true;
+  return looksLikeUnit(trimmed) && looksLikeUnit(match[2]);
 }
 
 function isHourLabel(text: string): boolean {
@@ -481,8 +494,8 @@ function readPosition(
   const head = ownText(ws, row, columns.text);
   const nextHead = ownText(ws, row + 1, columns.text);
   const nextIsIndex = isItemIndex(ownText(ws, row + 1, columns.index));
-  const volumeText = ownText(ws, row, columns.volume);
-  const nextVolume = nextIsIndex ? "" : ownText(ws, row + 1, columns.volume);
+  const volumeText = readVolumeText(ws, row, columns.volume);
+  const nextVolume = nextIsIndex ? "" : readVolumeText(ws, row + 1, columns.volume);
   let normQuantity = leadingNumber(volumeText);
   const ownRest = volumeText.replace(/^-?\d+(?:[.,]\d+)?\s*/u, "").trim();
   let unitText = looksLikeUnit(ownRest) ? ownRest : "";
@@ -577,11 +590,21 @@ function readSummaryBlock(ws: ExcelJS.Worksheet, columns: Form4Columns, width: n
     }
   }
   const totals: LsrTotalLine[] = [];
+  const picked = new Map<string, LsrTotalLine>();
   const from = including ? including + 1 : grandRow;
   for (let row = from; row < grandRow; row += 1) {
     const label = rowPlain(ws, row, columns);
     if (!label || /в том числе/iu.test(label)) continue;
     const key = footerKey(label);
+    if (key === "fot" || key === "machines" || key === "materials") {
+      picked.set(key, {
+        key,
+        label: label.slice(0, 180),
+        base: money(ownCell(ws, row, columns.baseTotal)),
+        current: money(ownCell(ws, row, columns.currentTotal)),
+      });
+      continue;
+    }
     if (key !== "overhead" && key !== "profit" && key !== "limited") continue;
     totals.push({
       key,
@@ -591,12 +614,11 @@ function readSummaryBlock(ws: ExcelJS.Worksheet, columns: Form4Columns, width: n
     });
   }
   const componentUntil = including || grandRow;
-  const picked = new Map<string, LsrTotalLine>();
   for (let row = Math.max(columns.row + 1, componentUntil - 25); row < componentUntil; row += 1) {
     if (isItemIndex(ownText(ws, row, columns.index))) continue;
     const label = rowPlain(ws, row, columns);
     const key = footerKey(label);
-    if (key !== "fot" && key !== "machines" && key !== "materials") continue;
+    if ((key !== "fot" && key !== "machines" && key !== "materials") || picked.has(key)) continue;
     picked.set(key, {
       key,
       label: label.slice(0, 180),
