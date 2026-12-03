@@ -566,7 +566,7 @@ describe("form 4 local estimate", () => {
     put(ws, 9, [[2, "В том числе:"]]);
     put(ws, 10, [[2, "111% ФОТ (от 100) (Поз. 1)"], [12, 999]]);
     put(ws, 11, [[2, "ФОТ"], [12, 137]]);
-    put(ws, 12, [[2, "Эксплуатация машин"], [12, 234]]);
+    put(ws, 12, [[2, "Машины и механизмы"], [12, 234]]);
     put(ws, 13, [[2, "Материалы"], [12, 833]]);
     put(ws, 14, [[2, "Накладные расходы"], [12, 400]]);
     put(ws, 15, [[2, "Сметная прибыль"], [12, 200]]);
@@ -592,6 +592,35 @@ describe("form 4 local estimate", () => {
     expect(text).toMatch(/не себестоимость/);
     expect(text).toMatch(/уже входящую в машины/);
     expect(text).toMatch(/расхождение/);
+  });
+
+  it("keeps a line whose volume breaks before a parenthetical sum and whose unit contains digits", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("ЛСР");
+    put(ws, 1, [[1, "Форма 4я"], [2, "ЛОКАЛЬНАЯ СМЕТА № 14"]]);
+    put(ws, 3, [[2, "Шифр"], [3, "Объем"]]);
+    put(ws, 4, Array.from({ length: 15 }, (_, index) => [index + 1, index + 1] as [number, number]));
+    put(ws, 6, [[1, 75], [2, "ФирЕР33-04-009-06"], [3, "0,321\n(141+180)/1000 "], [4, 100], [12, 115786], [15, 85.4]]);
+    put(ws, 7, [
+      [2, "Прокладка линии"],
+      [3, "1 км линии (3 провода) при 10 опорах"],
+      [4, 999],
+      [5, 888],
+      [12, 1],
+      [15, 7],
+    ]);
+    const report = await inspectLsrWorkbook(Buffer.from(await wb.xlsx.writeBuffer()));
+    expect(report.positions).toHaveLength(1);
+    expect(report.positions[0]).toMatchObject({
+      code: "ФирЕР33-04-009-06",
+      name: "Прокладка линии",
+      normQuantity: 0.321,
+      normUnit: "1 км линии (3 провода) при 10 опорах",
+      quantity: 0.321,
+      currentTotal: 115786,
+      laborHours: 85.4,
+      operatorHours: 7,
+    });
   });
 
   it("keeps a grouped volume and a name that only starts like a cipher", async () => {

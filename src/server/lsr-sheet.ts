@@ -197,7 +197,7 @@ function footerKey(label: string): LsrTotalLine["key"] | null {
   if (/^всего по смете(?:\s|$)/u.test(text)) return "grand";
   if (/итого прямые затраты/u.test(text)) return "direct";
   if (/материалы(?:\s|$)|материальн\p{L}*\s+ресурс|стоимость материал/u.test(text)) return "materials";
-  if (/эксплуатац\p{L}*\s+машин/u.test(text) && !/оплат/u.test(text)) return "machines";
+  if ((/эксплуатац\p{L}*\s+машин|машин\p{L}*\s+и\s+механизм/u.test(text)) && !/оплат/u.test(text)) return "machines";
   if (/%/.test(text) && /фот/u.test(text)) return null;
   if (/оплат\p{L}*\s+труд/u.test(text) && !/машин/u.test(text)) return "fot";
   if (/(?:^|\s)фот(?:\s|$)|фонд оплаты труда/u.test(text)) return "fot";
@@ -233,7 +233,7 @@ function looksLikeUnit(text: string): boolean {
   if (!value || /%/.test(value)) return false;
   if (!/[a-zа-яё]/iu.test(value)) return false;
   if (isEstimateNoiseRow(value)) return false;
-  if (/^\d+\s+м(?:[23²³])?\b/iu.test(value) && value.length <= 180) return true;
+  if (/^(?:\d+\s+)?(?:км|м[23²³]?|шт|т|кг|га|компл)(?=\s|$)/iu.test(value) && value.length <= 180) return true;
   if (value.length > 48) return false;
   return value.split(" ").length <= 6;
 }
@@ -628,7 +628,7 @@ function readSummaryBlock(ws: ExcelJS.Worksheet, columns: Form4Columns, width: n
   }
   const columnFallbacks: Array<[LsrTotalLine["key"], number | null]> = [
     ["fot", headerMoneyColumn(ws, columns, width, /оплат\p{L}*\s+труд/iu)],
-    ["machines", headerMoneyColumn(ws, columns, width, /эксплуатац\p{L}*\s+машин/iu)],
+    ["machines", headerMoneyColumn(ws, columns, width, /эксплуатац\p{L}*\s+машин|машин\p{L}*\s+и\s+механизм/iu)],
     ["materials", headerMoneyColumn(ws, columns, width, /материал/iu)],
   ];
   if (totalRow) {
