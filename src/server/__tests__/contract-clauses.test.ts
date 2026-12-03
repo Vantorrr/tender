@@ -282,4 +282,18 @@ describe("contract clauses from the source document", () => {
     const review = parseContractParagraphs(assembleContractClauses(rows ?? []));
     expect(review.remarks.find((remark) => remark.text.startsWith("Штраф или пеня"))?.sourceExcerpt).toContain(sentence);
   });
+
+  it("keeps a penalty sentence that ends with a tab and a year", async () => {
+    const sentence = "Подрядчик уплачивает пеню 0,1% за каждый день.";
+    const document = `<?xml version="1.0" encoding="UTF-8"?>
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+        <w:p><w:r><w:t xml:space="preserve">${sentence}</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>2024</w:t></w:r></w:p>
+      </w:body></w:document>`;
+    const zip = new JSZip();
+    zip.file("word/document.xml", document);
+    const rows = await parseDocxNumberedParagraphs(Buffer.from(await zip.generateAsync({ type: "nodebuffer" })));
+    expect(rows?.[0]?.toc).toBe(false);
+    const review = parseContractParagraphs(assembleContractClauses(rows ?? []));
+    expect(review.remarks.find((remark) => remark.text.startsWith("Штраф или пеня"))?.sourceExcerpt).toContain("0,1%");
+  });
 });

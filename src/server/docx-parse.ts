@@ -138,9 +138,10 @@ function paragraphLooksLikeToc(block: string, text: string): boolean {
   if (/<w:pStyle\b[^>]*w:val="[^"]*TOC/iu.test(block)) return true;
   if (/<w:instrText\b[^>]*>[^<]*\bTOC\b/iu.test(block)) return true;
   if (isTableOfContentsLine(text)) return true;
-  const short = text.trim().length > 0 && text.trim().length < 120 && !/[.!?].{12,}/u.test(text);
-  if (!short) return false;
-  if (/w:anchor="_Toc/iu.test(block) && /\d{1,4}\s*$/u.test(text.trim())) return true;
+  const compact = text.replace(/\s+/gu, " ").trim();
+  const entry = compact.length > 0 && compact.length < 80 && !/[.!?]/u.test(compact);
+  if (!entry) return false;
+  if (/w:anchor="_Toc/iu.test(block)) return true;
   return /\t\s*\d{1,4}\s*$/u.test(text);
 }
 

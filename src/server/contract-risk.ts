@@ -106,10 +106,12 @@ const QUOTE_LIMIT = 900;
 const REMARK_LIMIT = 24;
 const TOC_LINE = /^\d+(?:\.\d+)*\.[A-ZА-ЯЁ][A-ZА-ЯЁ]{2,}\d{1,4}$/u;
 
-/** Contents line: page number glued on, or a tab before the page number. */
+/** Contents line: page number glued to a heading, or a short title, a tab, and a page. */
 export function isTableOfContentsLine(text: string): boolean {
   const compact = text.replace(/\s+/gu, "");
-  return TOC_LINE.test(compact) || /\t\s*\d{1,4}\s*$/u.test(text);
+  if (TOC_LINE.test(compact)) return true;
+  const flat = text.replace(/[ \t]+/gu, " ").trim();
+  return flat.length > 0 && flat.length < 80 && !/[.!?]/u.test(flat) && /\t\s*\d{1,4}\s*$/u.test(text);
 }
 
 /** Short all-caps title such as «ГАРАНТИЙНЫЙ СРОК», not a sentence of the clause. */
