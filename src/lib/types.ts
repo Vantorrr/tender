@@ -739,6 +739,8 @@ export interface GprStage {
   estimatePositionIds?: string[];
   /** The user typed this headcount. A GPR rebuild keeps it. */
   crewSizeManual?: boolean;
+  /** Headcount the last calculation produced before a manual override. */
+  autoCrewSize?: number;
   /** The user typed the daily output. A GPR rebuild keeps it. */
   outputManual?: boolean;
 }

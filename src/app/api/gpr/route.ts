@@ -7,10 +7,11 @@ import {
   shiftGprStage,
   recalculateGprSchedule,
   updateSchedule,
+  patchGprStage,
 } from "@/server/repo";
 import { assertGprWrite } from "@/server/acl";
 import { withAnySection, withUser, json } from "@/server/http";
-import type { GprSchedule } from "@/lib/types";
+import type { GprSchedule, GprStage } from "@/lib/types";
 import type { GprStageResource, ResourceQuantityBasis } from "@/lib/types";
 
 const SECTIONS = ["gpr", "zakupki", "raschety"] as const;
@@ -26,7 +27,8 @@ export async function PATCH(req: Request) {
     const body = (await req.json()) as {
       id?: string;
       patch?: Partial<GprSchedule>;
-      action?: "shiftStage" | "patchResource" | "deleteStage" | "setPredecessor" | "applyAcceleration" | "recalculateSchedule";
+      action?: "shiftStage" | "patchResource" | "patchStage" | "deleteStage" | "setPredecessor" | "applyAcceleration" | "recalculateSchedule";
+      stage?: GprStage;
       lever?: "shift" | "mechanism";
       dependsOn?: string | null;
       stageId?: string;
@@ -78,6 +80,11 @@ export async function PATCH(req: Request) {
           cascade: body.cascade,
           resizeDays: body.resizeDays,
         });
+        return json(getBootstrap(user));
+      }
+      if (body.action === "patchStage") {
+        if (!body.stage?.id) return json({ error: "Нужен stage" }, 400);
+        patchGprStage(user.id, body.id, body.stage);
         return json(getBootstrap(user));
       }
       if (body.action === "patchResource") {

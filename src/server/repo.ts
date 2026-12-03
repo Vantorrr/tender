@@ -1724,12 +1724,12 @@ function productionEntriesForProcurement(data: AppData, procurementId: string): 
   return fromGpr.length ? fromGpr : productionEntriesFromCustomerEstimate(data, procurementId);
 }
 
-export function updateSchedule(
+function commitScheduleUpdate(
+  data: AppData,
   actorId: string,
   id: string,
-  patch: Partial<GprSchedule>
-) {
-  return mutateAppData((data) => {
+  patch: Partial<GprSchedule>,
+): AppData {
     const actor = actorUser(data, actorId);
     assertGprWrite(actor);
     const item = data.schedules.find((s) => s.id === id);
@@ -1801,6 +1801,25 @@ export function updateSchedule(
     }
     audit(data, actorId, "update", "gpr", id, "Обновление ГПР");
     return data;
+}
+
+export function updateSchedule(
+  actorId: string,
+  id: string,
+  patch: Partial<GprSchedule>
+) {
+  return mutateAppData((data) => commitScheduleUpdate(data, actorId, id, patch));
+}
+
+/** Replace one stage inside the schedule that is stored now. Other stages stay. */
+export function patchGprStage(actorId: string, id: string, stage: GprStage) {
+  return mutateAppData((data) => {
+    const item = data.schedules.find((row) => row.id === id);
+    if (!item) throw new Error("ГПР не найден");
+    const stages = item.stages.some((row) => row.id === stage.id)
+      ? item.stages.map((row) => row.id === stage.id ? { ...stage, id: row.id, createdBy: row.createdBy ?? stage.createdBy } : row)
+      : [...item.stages, stage];
+    return commitScheduleUpdate(data, actorId, id, { stages });
   });
 }
 
@@ -3262,13 +3281,14 @@ function mergeGprManualEdits(fresh: GprStage[], previous: GprStage[]): GprStage[
         return old && old.rate != null ? { ...resource, rate: old.rate } : resource;
       });
     }
-    const crewDiffers = (prev.crewSize ?? 0) > 0 && prev.crewSize !== next.crewSize;
-    const typedCrew = Boolean(prev.crewSizeManual) || crewDiffers;
+    const recordedAuto = prev.autoCrewSize;
+    const matchesRecordedAuto = recordedAuto != null && prev.crewSize === recordedAuto;
+    const explicitManual = Boolean(prev.crewSizeManual) && !matchesRecordedAuto;
     const machineNote = next.durationNote ?? "";
     const machineStage = /маш\.-ч|парк задаёт ПТО|Оценка при \d+ машин/u.test(machineNote);
-    if (machineStage && !prev.crewSizeManual) {
+    if (machineStage && !explicitManual) {
       // An old automatic headcount is not a stated fleet. Leave the stage out of the total.
-    } else if (typedCrew && (prev.crewSize ?? 0) > 0) {
+    } else if (explicitManual && (prev.crewSize ?? 0) > 0) {
       next.crewSize = prev.crewSize;
       next.crewSizeManual = true;
       const normHours = (next.benchmarkSource ?? "").startsWith("Нормативные часы");

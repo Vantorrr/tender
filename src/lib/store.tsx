@@ -106,6 +106,7 @@ interface StoreContextValue {
   makeOfficialPackage: (procurementId: string) => Promise<{ outcome: string; upgraded: boolean }>;
   upgradeOfficialLogic: (calculationId: string) => Promise<void>;
   updateSchedule: (id: string, patch: Partial<GprSchedule>) => Promise<void>;
+  patchScheduleStage: (id: string, stage: GprStage) => Promise<void>;
   saveCalculationResources: (calculationId: string, stages: GprStage[]) => Promise<void>;
   patchScheduleResource: (
     scheduleId: string,
@@ -535,6 +536,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [applyBoot]
   );
 
+  const patchScheduleStage = useCallback(
+    async (id: string, stage: GprStage) => {
+      const boot = await api<BootstrapResponse>("/api/gpr", {
+        method: "PATCH",
+        body: JSON.stringify({ id, action: "patchStage", stage }),
+      });
+      applyBoot(boot);
+    },
+    [applyBoot]
+  );
+
   const saveCalculationResources = useCallback(
     async (calculationId: string, stages: GprStage[]) => {
       const boot = await api<BootstrapResponse>("/api/raschety", {
@@ -837,6 +849,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     makeOfficialPackage,
     upgradeOfficialLogic,
     updateSchedule,
+    patchScheduleStage,
     saveCalculationResources,
     patchScheduleResource,
     updateMoney,
