@@ -184,6 +184,31 @@ describe("p-tpkp GPR duration from estimate hours", () => {
     expect(earthAfter.stages[0]?.crewSize).toBe(9);
     expect(earthAfter.stages[0]?.dailyOutput).toBe(90);
     expect(earthAfter.stages[0]?.durationDays).toBe(20);
+
+    const generated = createManualProcurement("u-ruk", { title: "Справочная бригада не фиксируется", region: "Ямал" });
+    sendProcurementToCalculation("u-ruk", generated.id);
+    const generatedDraft = readAppData().calculations.find((item) => item.procurementId === generated.id && item.kind === "resource_draft")!;
+    updateCalculation("u-ruk", generatedDraft.id, {
+      positions: [
+        { id: "w", code: "ФЕР-1", name: "Бурение скважин", unit: "м", quantity: 100, rate: 10, isWorkItem: true, sourceSectionName: "Раздел 1", sourceWorkName: "Бурение скважин" },
+        { id: "h", code: "ЗТ", name: "Затраты труда рабочих", unit: "чел.-ч", quantity: 220, rate: 0, resourceKind: "labor", sourceSectionName: "Раздел 1", sourceWorkName: "Бурение скважин" },
+      ],
+    });
+    createProcurementSchedule("u-ruk", generated.id);
+    const generatedSchedule = readAppData().schedules.find((item) => item.procurementId === generated.id)!;
+    const generatedCrew = generatedSchedule.stages[0]?.crewSize;
+    const generatedDays = generatedSchedule.stages[0]?.durationDays;
+    mutateAppData((data) => {
+      const stored = data.schedules.find((item) => item.id === generatedSchedule.id)!;
+      delete stored.scheduleLogic;
+      return data;
+    });
+    recalculateGprSchedule("u-ruk", generatedSchedule.id);
+    const generatedAfter = readAppData().schedules.find((item) => item.id === generatedSchedule.id)!;
+    expect(generatedAfter.stages[0]?.crewSize).toBe(generatedCrew);
+    expect(generatedAfter.stages[0]?.crewSizeManual).toBeFalsy();
+    expect(generatedAfter.stages[0]?.outputManual).toBeFalsy();
+    expect(generatedAfter.stages[0]?.durationDays).toBeCloseTo(generatedDays ?? 0, 2);
     expect(next.stages[0]?.resources?.some((resource) => resource.rate === 77)).toBe(true);
     expect(after.calculations.find((item) => item.id === draft.id)?.costSummary).toEqual(costBefore);
     expect(Number(next.stages[next.stages.length - 1]?.end.slice(0, 4))).toBeLessThan(2030);

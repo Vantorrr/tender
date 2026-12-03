@@ -3239,7 +3239,8 @@ function mergeGprManualEdits(fresh: GprStage[], previous: GprStage[]): GprStage[
         return old && old.rate != null ? { ...resource, rate: old.rate } : resource;
       });
     }
-    const typedCrew = Boolean(prev.crewSizeManual) || (prev.crewSize ?? 0) > 0;
+    const crewDiffers = (prev.crewSize ?? 0) > 0 && prev.crewSize !== next.crewSize;
+    const typedCrew = Boolean(prev.crewSizeManual) || crewDiffers;
     if (typedCrew && (prev.crewSize ?? 0) > 0) {
       next.crewSize = prev.crewSize;
       next.crewSizeManual = true;
@@ -3255,7 +3256,8 @@ function mergeGprManualEdits(fresh: GprStage[], previous: GprStage[]): GprStage[
       }
     }
     const estimateOutput = (prev.benchmarkSource ?? "").startsWith("Оценка без источника") || prev.durationBasis === "site_daily";
-    const typedOutput = Boolean(prev.outputManual) || (estimateOutput && (prev.dailyOutput ?? 0) > 0);
+    const outputDiffers = (prev.dailyOutput ?? 0) > 0 && prev.dailyOutput !== next.dailyOutput;
+    const typedOutput = Boolean(prev.outputManual) || (estimateOutput && outputDiffers);
     if (typedOutput && (prev.dailyOutput ?? 0) > 0) {
       next.dailyOutput = prev.dailyOutput;
       next.outputManual = true;
