@@ -355,6 +355,19 @@ export interface DocumentAnalysis {
   costThousand: number | null;
   positionCount: number;
   profileMatch: boolean;
+  /** Why a local estimate workbook produced no usable rows. */
+  parseError?: string;
+  /** Footer of a form-4 local estimate. These figures are the customer's, not the company cost. */
+  estimateFooter?: {
+    direct: number | null;
+    laborPay: number | null;
+    machines: number | null;
+    materials: number | null;
+    overhead: number | null;
+    profit: number | null;
+    limited: number | null;
+    grand: number | null;
+  };
   /** Идентификатор модели, если записку сформулировала она. Цифры при этом из файла. */
   narrator?: string;
 }
@@ -397,10 +410,15 @@ export interface DocumentItem {
     isWorkItem?: boolean;
     /** Original PDF/XLSX row was recognized, but its source rate was not. */
     rateMissing?: boolean;
-    resourceKind?: "labor" | "equipment" | "material" | "bus" | "other";
-    sectionName?: string;
-    workName?: string;
-  }>;
+  resourceKind?: "labor" | "equipment" | "material" | "bus" | "other";
+  sectionName?: string;
+  workName?: string;
+  laborHours?: number;
+  /** Machinist hours (ЗТм). Not worker hours and not the duration. */
+  operatorHours?: number;
+  /** Equipment machine-hours (ЭМ), not ЗТм. */
+  machineHours?: number;
+}>;
   /** Model note or package pass failed; local parse is kept. */
   aiFailure?: string;
   /** Visible archive / parse failures — never silent. */
@@ -466,6 +484,12 @@ export interface CalcPosition {
   baseRate?: number;
   /** quote — the rate is the chosen quote. manual — base or hand-typed rate. */
   priceSource?: "quote" | "manual";
+  /** Worker hours from the customer estimate, graph 15. Not a price. */
+  laborHours?: number;
+  /** Machinist hours (ЗТм). Not added to worker hours and not a duration. */
+  operatorHours?: number;
+  /** Equipment machine-hours (ЭМ). Duration of a machine-only work uses these, not ЗТм. */
+  machineHours?: number;
 }
 
 export type CalculationKind = "customer_original" | "resource_draft";
@@ -711,6 +735,8 @@ export interface GprStage {
   durationNote?: string | null;
   /** Why the stage sits in its phase when the name did not say (needs a human check). */
   phaseNote?: string | null;
+  /** Estimate rows that belong to this stage. Materials stay linked and are not separate stages. */
+  estimatePositionIds?: string[];
   /** The user typed this headcount. A GPR rebuild keeps it. */
   crewSizeManual?: boolean;
   /** The user typed the daily output. A GPR rebuild keeps it. */

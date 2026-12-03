@@ -9,6 +9,7 @@ export function EntityCard({
   title,
   subtitle,
   status,
+  statusLabel,
   meta,
   footer,
   className,
@@ -17,6 +18,7 @@ export function EntityCard({
   title: string;
   subtitle?: string;
   status?: CardStatus;
+  statusLabel?: string;
   meta?: ReactNode;
   footer?: ReactNode;
   className?: string;
@@ -34,7 +36,7 @@ export function EntityCard({
             </p>
           ) : null}
         </div>
-        {status ? <StatusBadge status={status} /> : null}
+        {status ? <StatusBadge status={status} label={statusLabel} /> : null}
       </div>
       {meta ? <div className="mt-4 text-sm text-[var(--tk-muted)]">{meta}</div> : null}
       {footer ? (

@@ -41,5 +41,13 @@
   "foundation": [
     { "role": "Монтажники", "count": 4, "kind": "labor" },
     { "role": "Экскаватор", "count": 1, "kind": "equipment" }
+  ],
+  "concrete": [
+    { "role": "Бетонщики", "count": 4, "kind": "labor" },
+    { "role": "Арматурщики", "count": 2, "kind": "labor" }
+  ],
+  "install": [
+    { "role": "Монтажники", "count": 6, "kind": "labor" },
+    { "role": "Подсобные рабочие", "count": 2, "kind": "labor" }
   ]
 }

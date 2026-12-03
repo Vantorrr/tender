@@ -33,8 +33,8 @@ import { canonicalUploadPath, deleteUpload, readUpload, resolveUploadPath } from
 import { recentPaymentId } from "@/lib/duplicate-click";
 import { supplyNeedKey } from "@/lib/supply-need";
 import { paymentAmountError, paymentTypeForSave } from "@/lib/money-payments";
-import { buildStagesFromEstimatePositions, calendarDurationDays, GPR_DATES_MISSING, periodFromDocumentText } from "@/lib/estimate-stages";
-import { estimatePositionsLookBroken, isEstimateHourRow, isUnusableEstimateLine } from "@/lib/estimate-noise";
+import { buildStagesFromEstimatePositions, calendarDurationDays, estimateStageBalance, GPR_DATES_MISSING, periodFromDocumentText } from "@/lib/estimate-stages";
+import { estimatePositionsLookBroken, isEstimateHourRow, isNumericUnit, isUnusableEstimateLine } from "@/lib/estimate-noise";
 import {
   GPR_CREW_FROM_FILE4,
   GPR_DURATION_FROM_OUTPUT,
@@ -1314,6 +1314,9 @@ export function reanalyzeDocument(
           ...(position.resourceKind ? { resourceKind: position.resourceKind } : {}),
           ...(position.sectionName ? { sectionName: position.sectionName } : {}),
           ...(position.workName ? { workName: position.workName } : {}),
+          ...(typeof position.laborHours === "number" ? { laborHours: position.laborHours } : {}),
+          ...(typeof position.operatorHours === "number" ? { operatorHours: position.operatorHours } : {}),
+          ...(typeof position.machineHours === "number" ? { machineHours: position.machineHours } : {}),
         };
       });
       return {
@@ -1375,7 +1378,9 @@ export function createDocument(
       title: input.title,
       fileName: input.fileName,
       fileType: input.fileType,
-      category: input.category ?? "general",
+      category: input.category === "general" && input.prepared?.suggestedCategory === "estimate"
+        ? "estimate"
+        : (input.category ?? "general"),
       status: hasExtractErrors
         ? "oshibka"
         : (input.prepared?.status ?? "v_rabote"),
@@ -1423,6 +1428,9 @@ export function createDocument(
         ...(position.resourceKind ? { resourceKind: position.resourceKind } : {}),
         ...(position.sectionName ? { sectionName: position.sectionName } : {}),
         ...(position.workName ? { workName: position.workName } : {}),
+        ...(typeof position.laborHours === "number" ? { laborHours: position.laborHours } : {}),
+        ...(typeof position.operatorHours === "number" ? { operatorHours: position.operatorHours } : {}),
+        ...(typeof position.machineHours === "number" ? { machineHours: position.machineHours } : {}),
       })),
       uploadedBy: actorId,
       uploadedAt: new Date().toISOString(),
@@ -2992,6 +3000,10 @@ function commercialScheduleNotes(stages: GprStage[]): string[] {
   if (hasGesnHintOnly) notes.push(GPR_GESN_HINT_ONLY);
   if (hasCrew) notes.push(GPR_CREW_FROM_FILE4);
   notes.push("Ставки ресурсов берутся только из справочника компании; неподтверждённые ставки остаются пустыми.");
+  notes.push("Черновик, нужен ПТО.");
+  if (stages.some((stage) => (stage.benchmarkSource ?? "").includes("графа 15"))) {
+    notes.push("Зима и северная надбавка длительность не меняют. Производительность не пересчитана.");
+  }
   return notes;
 }
 
@@ -3162,7 +3174,10 @@ export function createProcurementSchedule(
       if (!existing.deadline && period) existing.deadline = period;
       if (opts?.replaceUntagged && calendar) existing.calendar = calendar;
       else if (!existing.calendar && calendar) existing.calendar = calendar;
-      existing.assumptions = withMissingDatesNote(commercialScheduleNotes(derived), Boolean(period));
+      existing.assumptions = withMissingDatesNote(
+        [...commercialScheduleNotes(derived), estimateStageBalance(draft?.positions ?? [], derived)],
+        Boolean(period),
+      );
       existing.scheduleLogic = "sections-fs-crew";
       outcome = "estimate";
       audit(data, actorId, "update", "gpr", existing.id, "Заготовка графика заменена длительностью по выработке");
@@ -3210,7 +3225,7 @@ export function createProcurementSchedule(
       ...(calendar ? { calendar } : {}),
       ...(period ? { deadline: period } : {}),
       assumptions: withMissingDatesNote(derived.length
-        ? commercialScheduleNotes(derived)
+        ? [...commercialScheduleNotes(derived), estimateStageBalance(draft?.positions ?? [], derived)]
         : [
             "Начальные даты — заготовка на один день. Срок ТЗ по строкам сметы не делится.",
             "Длительность появится, когда в смете есть объём и норма выработки (ОРЧ, труба, бурение, справочники смен).",
@@ -3249,8 +3264,7 @@ function mergeGprManualEdits(fresh: GprStage[], previous: GprStage[]): GprStage[
       const shiftHours = next.outputPerShift11h ?? 0;
       const shifts = next.durationShifts ?? 0;
       if (normHours && hours > 0 && shiftHours > 0 && shifts > 0) {
-        const raw = hours / ((prev.crewSize ?? 0) * shiftHours * shifts);
-        next.durationDays = raw < 1 ? 1 : raw;
+        next.durationDays = Math.ceil(hours / ((prev.crewSize ?? 0) * shiftHours * shifts));
         next.mechanismCount = prev.crewSize;
         next.durationBasis = "output_shift";
       }
@@ -3503,10 +3517,36 @@ export function updateVorVolume(
   return readAppData();
 }
 
+function estimateParseBlocker(data: AppData, procurementId: string): string | null {
+  const docs = data.documents.filter((document) => document.procurementId === procurementId);
+  const failed = docs.filter((document) => document.analysis?.parseError);
+  if (!failed.length) return null;
+  const usable = docs.some((document) => (document.estimatePositions ?? []).some((position) =>
+    Boolean(position.unit)
+    && !isNumericUnit(position.unit)
+    && typeof position.quantity === "number"
+    && Number.isFinite(position.quantity)
+    && position.quantity !== 0
+    && !isUnusableEstimateLine(position)
+  ));
+  if (usable) return null;
+  return failed
+    .map((document) => `не удалось разобрать смету «${document.fileName}»: ${document.analysis?.parseError}`)
+    .join("; ");
+}
+
 export function sendProcurementToCalculation(
   actorId: string,
   procurementId: string
 ) {
+  const visible = readAppData();
+  const actor = visible.users.find((user) => user.id === actorId);
+  if (!actor || actor.blocked) throw new Error("Пользователь не найден");
+  const procurement = visible.procurements.find((item) => item.id === procurementId);
+  if (!procurement) throw new Error("Закупка не найдена");
+  assertOrgAccess(actor, procurement.orgId, "закупки");
+  const blocker = estimateParseBlocker(visible, procurementId);
+  if (blocker) throw new Error(blocker);
   return mutateAppData((data) => {
     const actor = actorUser(data, actorId);
     const p = data.procurements.find((x) => x.id === procurementId);
@@ -3669,6 +3709,9 @@ export function sendProcurementToCalculation(
           ...(position.resourceKind ? { resourceKind: position.resourceKind } : {}),
           ...(position.sectionName ? { sourceSectionName: position.sectionName } : {}),
           ...(position.workName ? { sourceWorkName: position.workName } : {}),
+          ...(typeof position.laborHours === "number" ? { laborHours: position.laborHours } : {}),
+          ...(typeof position.operatorHours === "number" ? { operatorHours: position.operatorHours } : {}),
+          ...(typeof position.machineHours === "number" ? { machineHours: position.machineHours } : {}),
           sourceDocumentId: document.id,
           sourcePositionId: position.id,
           ...(unitCompatible ? {

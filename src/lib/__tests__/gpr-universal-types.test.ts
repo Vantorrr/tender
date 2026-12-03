@@ -92,8 +92,8 @@ describe("GPR from different kinds of estimates", () => {
     const cushion = byName(stages, "подушки");
     const frame = byName(stages, "металлоконструкций");
     const fire = byName(stages, "Огнезащитная");
-    expect(frame.start > cushion.end).toBe(true);
-    expect(fire.start > frame.end).toBe(true);
+    expect(frame.start).toBe(cushion.start);
+    expect(fire.start).toBe(cushion.start);
     expect(frame.durationBasis).toBe("unconfirmed");
     expect(frame.durationNote).toContain("Нет нормы выработки");
     expectHonestPlan(stages);
@@ -153,9 +153,9 @@ describe("GPR from different kinds of estimates", () => {
     const grout = byName(stages, "Заполнение раствором");
     const casing = byName(stages, "Свободный спуск");
     const heads = byName(stages, "Сварка обсадных");
-    expect(grout.start > drilling.end).toBe(true);
+    expect(grout.start).toBe(drilling.start);
     expect(casing.start).toBe(grout.start);
-    expect(heads.start > grout.start).toBe(true);
+    expect(heads.start).toBe(drilling.start);
     expectHonestPlan(stages);
   });
 
@@ -171,8 +171,9 @@ describe("GPR from different kinds of estimates", () => {
     const pipe = byName(stages, "Укладка");
     const test = byName(stages, "Гидроиспытание");
     expect(fill.start > cut.end).toBe(true);
-    expect(fill.start > test.end).toBe(true);
+    expect(fill.dependsOn).toBe(cut.id);
     expect(test.start > pipe.end).toBe(true);
+    expect(fill.dependsOn).not.toBe(test.id);
     expect(fill.dependencyType).toBe("FS");
     expect(workTypeHint("Монтаж металлических конструкций: с земли")).toBe("install");
     expect(workTypeHint("Бурение скважин под сваи")).toBe("drilling");

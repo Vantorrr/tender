@@ -45,25 +45,28 @@ export function StatusLabel({
 
 export function StatusBadge({
   status,
+  label,
   className,
 }: {
   status: CardStatus;
+  label?: string;
   className?: string;
 }) {
+  const text = label ?? STATUS_LABELS[status];
   return (
     <Badge
       variant="outline"
       className={cn(
         "h-6 min-w-fit shrink-0 overflow-visible px-2.5 font-medium whitespace-nowrap tracking-normal",
-        status === "v_rabote" && "[word-spacing:0.2em]",
+        status === "v_rabote" && !label && "[word-spacing:0.2em]",
         statusClass[status],
         className
       )}
       data-testid={`status-badge-${status}`}
-      title={STATUS_LABELS[status]}
-      aria-label={STATUS_LABELS[status]}
+      title={text}
+      aria-label={text}
     >
-      <StatusLabel status={status} />
+      {label ? label : <StatusLabel status={status} />}
     </Badge>
   );
 }

@@ -225,7 +225,8 @@ export function buildStagesFromEstimatePositions(
     });
 
     const resourcesMerged = mergeStageResources(resources);
-    const normHours = hoursOnPositions(rows) ?? lookupNormHours(sectionName, workName, normHourHints);
+    const customerHours = customerHourSplit(rows);
+    const normHours = customerHours ? null : hoursOnPositions(rows) ?? lookupNormHours(sectionName, workName, normHourHints);
     const statedCrew = headcountOnRows(rows);
     const plan = planCommercialStage({
       workName,
@@ -234,6 +235,7 @@ export function buildStagesFromEstimatePositions(
       shiftsPerDay,
       hoursPerShift,
       normHours,
+      ...(customerHours ? { customerHours } : {}),
       crewSize: statedCrew,
       lookups,
       gesnHoursHint: gesnHoursHint(resourcesMerged),
@@ -268,20 +270,14 @@ export function buildStagesFromEstimatePositions(
       ...(plan.note || plan.durationBasis === "unconfirmed"
         ? { durationNote: plan.note ?? DURATION_NO_NORM_NOTE }
         : {}),
+      ...(customerHours && customerHours.labor > 0 ? { laborHours: customerHours.labor } : {}),
+      estimatePositionIds: rows.map((position) => position.id),
       resources: resourcesMerged,
     };
   });
   const namePhases = drafted.map((stage) => constructionPhaseInfo(stage.name, stage.sectionName ?? ""));
-  const sectionIndex = new Map<string, number>();
-  for (const stage of drafted) {
-    const key = (stage.sectionName ?? "").trim() || "\0";
-    if (!sectionIndex.has(key)) sectionIndex.set(key, sectionIndex.size);
-  }
   const types = drafted.map((stage) => workTypeHint(stage.name, stage.sectionName ?? ""));
-  const placed = placeStagePhases(anchor, weekendDays, drafted.map((stage, index) => ({
-    phase: (sectionIndex.get((stage.sectionName ?? "").trim() || "\0") ?? 0) * 100 + WORK_TYPE_RANK[types[index]!],
-    durationDays: stage.durationDays ?? null,
-  })));
+  const placed = placeFronts(anchor, weekendDays, drafted, types);
   const scheduled = drafted.map((stage, index) => {
     const spot = placed[index];
     const predecessor = spot?.dependsOn;
@@ -296,6 +292,37 @@ export function buildStagesFromEstimatePositions(
   return enforceTechnology(scheduled, types, weekendDays);
 }
 
+/** Each estimate section is its own front and starts on the anchor day. Work types inside a section stay finish-to-start. */
+function placeFronts(
+  anchor: string,
+  weekendDays: number[],
+  stages: GprStage[],
+  types: WorkType[],
+): Array<{ start: string; end: string; dependsOn: number | null }> {
+  const spots = stages.map(() => ({ start: anchor, end: anchor, dependsOn: null as number | null }));
+  const groups = new Map<string, number[]>();
+  stages.forEach((stage, index) => {
+    const key = (stage.sectionName ?? "").trim() || "\0";
+    groups.set(key, [...(groups.get(key) ?? []), index]);
+  });
+  for (const indexes of groups.values()) {
+    const local = placeStagePhases(anchor, weekendDays, indexes.map((index) => ({
+      phase: WORK_TYPE_RANK[types[index]!] ?? 0,
+      durationDays: stages[index]?.durationDays ?? null,
+    })));
+    indexes.forEach((globalIndex, localIndex) => {
+      const spot = local[localIndex];
+      const predecessor = spot?.dependsOn;
+      spots[globalIndex] = {
+        start: spot?.start ?? anchor,
+        end: spot?.end ?? anchor,
+        dependsOn: predecessor != null ? (indexes[predecessor] ?? null) : null,
+      };
+    });
+  }
+  return spots;
+}
+
 function addCalendarDays(iso: string, days: number): string {
   const date = new Date(`${iso}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
@@ -305,11 +332,12 @@ function addCalendarDays(iso: string, days: number): string {
 /** Technological FS on top of section order. Does not invent a duration. */
 function enforceTechnology(stages: GprStage[], types: WorkType[], weekendDays: number[]): GprStage[] {
   const next = stages.map((stage) => ({ ...stage }));
-  const latest = (wanted: WorkType) => {
+  const latest = (wanted: WorkType, section: string) => {
     let end = "";
     let id = "";
     types.forEach((type, index) => {
       if (type !== wanted) return;
+      if ((next[index]?.sectionName ?? "") !== section) return;
       const stage = next[index]!;
       if (!end || stage.end > end) {
         end = stage.end;
@@ -338,12 +366,49 @@ function enforceTechnology(stages: GprStage[], types: WorkType[], weekendDays: n
   };
   for (let pass = 0; pass < 3; pass += 1) {
     types.forEach((type, index) => {
-      if (type === "concrete") pushAfter(index, [latest("formwork"), latest("rebar")]);
-      if (type === "test") pushAfter(index, [latest("install")]);
-      if (type === "backfill") pushAfter(index, [latest("earth"), latest("test")]);
+      const section = next[index]?.sectionName ?? "";
+      if (type === "concrete") pushAfter(index, [latest("formwork", section), latest("rebar", section)]);
+      if (type === "test") pushAfter(index, [latest("install", section)]);
+      if (type === "backfill") pushAfter(index, [latest("earth", section), latest("test", section)]);
     });
   }
   return next;
+}
+
+function customerHourSplit(rows: CalcPosition[]): { labor: number; machine: number; operator: number } | null {
+  let present = false;
+  let labor = 0;
+  let machine = 0;
+  let operator = 0;
+  for (const row of rows) {
+    if (typeof row.laborHours === "number") {
+      present = true;
+      labor += row.laborHours;
+    }
+    if (typeof row.machineHours === "number") {
+      present = true;
+      machine += row.machineHours;
+    }
+    if (typeof row.operatorHours === "number") {
+      present = true;
+      operator += row.operatorHours;
+    }
+  }
+  return present ? { labor, machine, operator } : null;
+}
+
+export function estimateStageBalance(positions: Array<{ id: string; isWorkItem?: boolean }>, stages: Array<{ estimatePositionIds?: string[] }>): string {
+  const workIds = positions.filter((position) => position.isWorkItem).map((position) => position.id);
+  const linked = stages.flatMap((stage) => stage.estimatePositionIds ?? []);
+  const seen = new Set<string>();
+  let duplicated = 0;
+  for (const id of linked) {
+    if (seen.has(id)) duplicated += 1;
+    seen.add(id);
+  }
+  const missing = workIds.filter((id) => !seen.has(id)).length;
+  if (!missing && !duplicated) return `Баланс позиций: ${workIds.length} работ сметы вошли в этапы по одному разу.`;
+  return `Баланс позиций: не вошло работ ${missing}, повторов ${duplicated}.`;
 }
 
 function headcountOnRows(rows: CalcPosition[]): number | null {

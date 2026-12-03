@@ -107,8 +107,8 @@ describe("15-column local estimate", () => {
     const schedule = readAppData().schedules.find((item) => item.procurementId === created.id)!;
     const withDuration = schedule.stages.filter((stage) => (stage.durationDays ?? 0) > 0);
     expect(withDuration.length).toBeGreaterThan(0);
-    expect(new Set(schedule.stages.map((stage) => stage.start)).size).toBeGreaterThan(1);
-    expect(withDuration.some((stage) => stage.dependsOn && stage.dependencyType === "FS")).toBe(true);
+    expect(new Set(schedule.stages.map((stage) => stage.start)).size).toBe(1);
+    expect(withDuration.some((stage) => stage.dependsOn && stage.dependencyType === "FS")).toBe(false);
     expect(withDuration.some((stage) => (stage.benchmarkCrew ?? []).length > 0)).toBe(true);
     expect(withDuration.every((stage) => (stage.resources ?? []).every((resource) => !(resource.rate != null && resource.rate > 0)))).toBe(true);
     const original = readAppData().calculations.find((item) => item.procurementId === created.id && item.kind === "customer_original")!;

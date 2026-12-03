@@ -185,14 +185,69 @@ export function officialMoneyText(
   amount: number | null | undefined,
   missingRates: number,
   totalsIncomplete: boolean,
+  customerTotal?: number | null,
 ): string {
   const phrase = incompleteTotalText(amount, missingRates);
   if (phrase) return phrase;
   if (totalsIncomplete && (amount == null || !Number.isFinite(amount) || amount === 0)) {
-    return "Себестоимость не рассчитана: нет коммерческих строк со ставками";
+    if (customerTotal != null && customerTotal > 0) {
+      return `Себестоимость не рассчитана: нет собственных ставок и ресурсов; смета заказчика загружена, итог ${formatMoney(customerTotal)}`;
+    }
+    return "Себестоимость не рассчитана: нет собственных ставок и ресурсов";
   }
   if (amount == null || !Number.isFinite(amount)) return "нет подтверждённого итога";
   return formatMoney(amount);
+}
+
+export type CustomerEstimateFooter = {
+  direct: number | null;
+  laborPay: number | null;
+  machines: number | null;
+  materials: number | null;
+  overhead: number | null;
+  profit: number | null;
+  limited: number | null;
+  grand: number | null;
+};
+
+/** Customer-estimate orientation. It is not a company cost and must not be shown as C0. */
+export function customerOrientationText(footer: CustomerEstimateFooter | null, fallbackTotal: number | null): string | null {
+  const total = footer?.grand != null && footer.grand > 0 ? footer.grand : fallbackTotal;
+  if (total == null || !(total > 0)) return null;
+  const part = (label: string, value: number | null | undefined) =>
+    value != null && value !== 0 ? `${label} ${formatMoney(value)}` : null;
+  const parts = [
+    part("ОТ", footer?.laborPay),
+    part("ЭМ", footer?.machines),
+    part("материалы", footer?.materials),
+    part("НР", footer?.overhead),
+    part("СП", footer?.profit),
+    part("лимитированные", footer?.limited),
+  ].filter((item): item is string => Boolean(item));
+  const directSplit = footer?.laborPay != null && footer.machines != null && footer.materials != null;
+  const componentSum = directSplit
+    ? Math.round(((footer?.laborPay ?? 0) + (footer?.machines ?? 0) + (footer?.materials ?? 0)) * 100) / 100
+    : null;
+  const componentGap = componentSum != null && footer?.direct != null
+    ? Math.round((componentSum - footer.direct) * 100) / 100
+    : null;
+  const componentNote = componentGap == null
+    ? " ОТ, ЭМ и материалы в блоке «В том числе» не выделены полностью, сверка этой разбивки с прямыми не делается."
+    : componentGap === 0
+      ? " ОТ + ЭМ + материалы сходятся с прямыми."
+      : ` ОТ + ЭМ + материалы ${formatMoney(componentSum)}, прямые ${formatMoney(footer?.direct)}, расхождение ${formatMoney(componentGap)}. ФОТ может включать оплату труда машинистов, уже входящую в машины.`;
+  const tailReady = footer?.direct != null && footer.overhead != null && footer.profit != null && footer.limited != null;
+  const tailNote = !tailReady
+    ? ""
+    : (() => {
+        const sum = Math.round(((footer?.direct ?? 0) + (footer?.overhead ?? 0) + (footer?.profit ?? 0) + (footer?.limited ?? 0)) * 100) / 100;
+        const gap = Math.round((sum - total) * 100) / 100;
+        return gap === 0
+          ? " Прямые, накладные, прибыль и лимитированные сходятся с итогом сметы."
+          : ` Прямые, накладные, прибыль и лимитированные ${formatMoney(sum)}, расхождение с итогом ${formatMoney(gap)}.`;
+      })();
+  const check = `${componentNote}${tailNote}`;
+  return `Ориентир по смете заказчика (не себестоимость): ${formatMoney(total)}${parts.length ? `. ${parts.join(", ")}` : ""}.${check} Это оценка по смете заказчика, не расчёт по ценам компании.`;
 }
 
 export function nmckAtOrBelowCostWarning(policy: NmckAtOrBelowCostPolicy): string {

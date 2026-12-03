@@ -15,7 +15,7 @@ export function isEstimateNoiseRow(name: string, code = ""): boolean {
   const text = `${code} ${name}`.replace(/\s+/g, " ").trim();
   if (!text) return true;
   if (isPicketLabel(name)) return true;
-  return /накладн\p{L}*\s+расход|сметн\p{L}*\s+прибыл|(?:^|[\s(])(?:нр|сп)\b[^.\n]{0,40}%|%\s*фот|итого(?:\s+по)?(?:\s+поз|\s+раздел)|итоги\s+по\s+поз|всего\s+по\s+(?:смете|раздел|позиц)|лимитированн|взис|временн\p{L}*\s+(?:здан|сооруж)|зимн\p{L}*\s+удорож|снегоборьб/iu.test(text);
+  return /накладн\p{L}*\s+расход|сметн\p{L}*\s+прибыл|(?:^|[\s(])(?:нр|сп)\b[^.\n]{0,40}%|%\s*фот|итого(?:\s+по)?(?:\s+поз|\s+раздел)|итого\s+прямые\s+затрат|итоги\s+по\s+поз|всего\s+по\s+(?:смете|раздел|позиц)|всего\s+с\s+нр|справочно|обоснован\p{L}*\s+коэффициент|лимитированн|взис|временн\p{L}*\s+(?:здан|сооруж)|зимн\p{L}*\s+удорож|снегоборьб/iu.test(text);
 }
 
 /** A unit cell that is only a number is a price that landed in the wrong column. */

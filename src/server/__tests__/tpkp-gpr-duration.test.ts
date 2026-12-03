@@ -42,7 +42,7 @@ describe("p-tpkp GPR duration from estimate hours", () => {
     expect(drilling.some((stage) => stage.start < stage.end)).toBe(true);
     const firstBore = drilling.find((stage) => /450 мм/.test(stage.name) && /п-12р/iu.test(stage.sectionName ?? ""));
     expect(firstBore?.crewSize).toBeGreaterThan(0);
-    expect(firstBore?.durationDays).toBeCloseTo(DRILLING_HOURS / ((firstBore?.crewSize ?? 1) * 11 * 2), 4);
+    expect(firstBore?.durationDays).toBe(Math.ceil(DRILLING_HOURS / ((firstBore?.crewSize ?? 1) * 11 * 2)));
     expect(firstBore?.benchmarkSource).toMatch(/Нормативные часы сметы/);
     expect(firstBore?.durationShifts).toBe(2);
 
@@ -53,9 +53,8 @@ describe("p-tpkp GPR duration from estimate hours", () => {
     const piles = stages.filter((stage) => /установка свай|оголовков свай/iu.test(stage.sectionName ?? ""));
     expect(piles.length).toBeGreaterThan(0);
     expect(piles.every((stage) => (stage.durationDays ?? 0) >= 1 || (stage.durationNote ?? "").includes("Нужна бригада") || stage.durationBasis === "unconfirmed")).toBe(true);
-    // Piles go after drilling. Installation works start together; pile heads and caps
-    // (welding, монтаж заглушек) follow installation by an FS link, not before it.
-    expect(piles.every((stage) => stage.start > (firstBore?.end ?? stage.start))).toBe(true);
+    // Another section is another front: piles are not chained after this bore.
+    expect(piles.some((stage) => stage.start === firstBore?.start)).toBe(true);
     const installation = piles.filter((stage) => /установка свай/iu.test(stage.sectionName ?? "") && !/монтаж/iu.test(stage.name));
     expect(installation.length).toBeGreaterThan(0);
     const startsBySection = new Map<string, Set<string>>();
@@ -66,8 +65,6 @@ describe("p-tpkp GPR duration from estimate hours", () => {
       startsBySection.set(key, starts);
     }
     for (const starts of startsBySection.values()) expect(starts.size).toBe(1);
-    const installStart = installation.map((stage) => stage.start).sort()[0]!;
-    expect(piles.every((stage) => stage.start >= installStart)).toBe(true);
 
     const starts = new Set(withDuration.map((stage) => `${stage.start}..${stage.end}`));
     expect(starts.size).toBeGreaterThan(1);
@@ -160,7 +157,7 @@ describe("p-tpkp GPR duration from estimate hours", () => {
     expect(next.scheduleLogic).toBe("sections-fs-crew");
     expect(next.stages[0]?.crewSize).toBe(6);
     expect(next.stages[0]?.dailyOutput).toBe(50);
-    expect(next.stages[0]?.durationDays).toBeCloseTo(220 / (6 * 11 * 2), 2);
+    expect(next.stages[0]?.durationDays).toBe(Math.ceil(220 / (6 * 11 * 2)));
 
     const earth = createManualProcurement("u-ruk", { title: "Выработка не делится на бригаду", region: "Ямал" });
     sendProcurementToCalculation("u-ruk", earth.id);

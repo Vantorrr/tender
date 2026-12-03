@@ -97,6 +97,11 @@ export const STATUS_LABELS = {
   oshibka: "Ошибка",
 } as const;
 
+export function documentListStatus(fileName: string, status: keyof typeof STATUS_LABELS): string {
+  if (/\.gsfx$/i.test(fileName)) return "формат не поддерживается, нужна xlsx-версия";
+  return STATUS_LABELS[status];
+}
+
 export const REVIEW_LABELS = {
   novaya: "Новое",
   na_rassmotrenii: "В работе",

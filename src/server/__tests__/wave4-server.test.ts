@@ -406,8 +406,8 @@ describe("wave 4 pricing, volumes and return quantities", () => {
     expect(stages[0]?.start).toBe(today);
     expect(stages[0]?.end).toBe(today);
     expect(stages[0]?.durationBasis).toBe("unconfirmed");
-    expect(stages[1]?.dependencyType).toBe("FS");
-    expect(stages[1]?.start > stages[0]!.end).toBe(true);
+    expect(stages[1]?.start).toBe(stages[0]?.start);
+    expect(stages[1]?.dependencyType).toBeUndefined();
     expect(stages.every((stage) => stage.durationBasis === "unconfirmed")).toBe(true);
   });
 
@@ -501,8 +501,9 @@ describe("wave 4 pricing, volumes and return quantities", () => {
     expect(stages[0]?.start).toBe(today);
     expect(stages[0]?.end).toBe(today);
     expect(diffDays(schedule.deadline!.start, schedule.deadline!.end) + 1).toBe(90);
-    expect(stages[1]?.dependencyType).toBe("FS");
-    expect(diffDays(stages[0]!.start, stages[stages.length - 1]!.end) + 1).toBeGreaterThan(1);
+    expect(stages[1]?.start).toBe(stages[0]?.start);
+    expect(stages[1]?.dependencyType).toBeUndefined();
+    expect(diffDays(stages[0]!.start, stages[stages.length - 1]!.end) + 1).toBe(1);
   });
 
   it("merges return lines of the same material and unit into one supply", () => {
