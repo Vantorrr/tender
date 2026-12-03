@@ -250,6 +250,7 @@ export function buildStagesFromEstimatePositions(
       end: anchor,
       sequence: index + 1,
       crewSize,
+      autoCrewSize: crewSize,
       ...(physicalVolume != null && physicalUnit ? { planVolume: physicalVolume, planUnit: physicalUnit } : {}),
       durationBasis: plan.durationBasis,
       ...(plan.durationDays != null ? { durationDays: plan.durationDays } : {}),

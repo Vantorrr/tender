@@ -170,6 +170,7 @@ describe("p-tpkp GPR duration from estimate hours", () => {
     createProcurementSchedule("u-ruk", earth.id);
     const earthSchedule = readAppData().schedules.find((item) => item.procurementId === earth.id)!;
     expect(earthSchedule.stages[0]?.durationDays).toBe(10);
+    const earthAutoCrew = earthSchedule.stages[0]?.crewSize;
     mutateAppData((data) => {
       const stored = data.schedules.find((item) => item.id === earthSchedule.id)!;
       delete stored.scheduleLogic;
@@ -178,7 +179,8 @@ describe("p-tpkp GPR duration from estimate hours", () => {
     });
     recalculateGprSchedule("u-ruk", earthSchedule.id);
     const earthAfter = readAppData().schedules.find((item) => item.id === earthSchedule.id)!;
-    expect(earthAfter.stages[0]?.crewSize).toBe(9);
+    expect(earthAfter.stages[0]?.crewSize).toBe(earthAutoCrew);
+    expect(earthAfter.stages[0]?.crewSizeManual).toBeFalsy();
     expect(earthAfter.stages[0]?.dailyOutput).toBe(90);
     expect(earthAfter.stages[0]?.durationDays).toBe(20);
 
@@ -276,5 +278,52 @@ describe("p-tpkp GPR duration from estimate hours", () => {
     expect(typed.durationDays).toBe(514);
     expect(typed.mechanismCount).toBe(2);
     expect(typed.durationNote).toMatch(/\(2 × 11 ч × 2 смены\)\) = 514 дн\./);
+  });
+
+  it("does not turn an automatic crew into a manual one when the formula changes", () => {
+    const created = createManualProcurement("u-ruk", { title: "Авто бригада", region: "Ямал" });
+    sendProcurementToCalculation("u-ruk", created.id);
+    const draft = readAppData().calculations.find((item) => item.procurementId === created.id && item.kind === "resource_draft")!;
+    updateCalculation("u-ruk", draft.id, {
+      positions: [
+        { id: "w", code: "ФЕР-1", name: "Бурение скважин", unit: "м", quantity: 100, rate: 10, isWorkItem: true, sourceSectionName: "Раздел 1", sourceWorkName: "Бурение скважин" },
+        { id: "h", code: "ЗТ", name: "Затраты труда рабочих", unit: "чел.-ч", quantity: 220, rate: 0, resourceKind: "labor", sourceSectionName: "Раздел 1", sourceWorkName: "Бурение скважин" },
+      ],
+    });
+    createProcurementSchedule("u-ruk", created.id);
+    const schedule = readAppData().schedules.find((item) => item.procurementId === created.id)!;
+    const auto = schedule.stages[0]!;
+    expect(auto.crewSizeManual).toBeFalsy();
+    expect(auto.autoCrewSize).toBe(auto.crewSize);
+    mutateAppData((data) => {
+      const stored = data.schedules.find((item) => item.id === schedule.id)!;
+      stored.stages[0] = { ...stored.stages[0]!, crewSize: (auto.crewSize ?? 0) + 3 };
+      return data;
+    });
+    recalculateGprSchedule("u-ruk", schedule.id);
+    const rebuilt = readAppData().schedules.find((item) => item.id === schedule.id)!.stages[0]!;
+    expect(rebuilt.crewSize).toBe(auto.crewSize);
+    expect(rebuilt.crewSizeManual).toBeFalsy();
+
+    mutateAppData((data) => {
+      const stored = data.schedules.find((item) => item.id === schedule.id)!;
+      stored.stages[0] = { ...stored.stages[0]!, crewSize: 6, crewSizeManual: true };
+      return data;
+    });
+    recalculateGprSchedule("u-ruk", schedule.id);
+    const typed = readAppData().schedules.find((item) => item.id === schedule.id)!.stages[0]!;
+    expect(typed.crewSize).toBe(6);
+    expect(typed.crewSizeManual).toBe(true);
+    expect(typed.durationDays).toBe(Math.ceil(220 / (6 * 11 * 2)));
+
+    mutateAppData((data) => {
+      const stored = data.schedules.find((item) => item.id === schedule.id)!;
+      stored.stages[0] = { ...stored.stages[0]!, crewSize: 4, crewSizeManual: true, autoCrewSize: 4 };
+      return data;
+    });
+    recalculateGprSchedule("u-ruk", schedule.id);
+    const sameAsAuto = readAppData().schedules.find((item) => item.id === schedule.id)!.stages[0]!;
+    expect(sameAsAuto.crewSize).toBe(auto.crewSize);
+    expect(sameAsAuto.crewSizeManual).toBeFalsy();
   });
 });

@@ -16,6 +16,7 @@ import { api, downloadUrl } from "@/lib/api";
 import { GPR_LINKED_ROW_PX, PlanFactGantt } from "@/components/plan-fact-gantt";
 import { GprDeadlinePanel } from "@/components/gpr-deadline-panel";
 import { assumedMachineEstimate, crewDurationQuote, manualDraftRowsNote } from "@/lib/commercial-packages";
+import { createStageEditor } from "@/lib/gpr-stage-editor";
 import { GprResourceTree } from "@/components/gpr-resource-tree";
 import { collectCalendarWarnings } from "@/lib/calendar-availability";
 import { bucketsFromPositions, missingRatesInBucket } from "@/lib/cost-engine";
@@ -83,13 +84,25 @@ export default function GprDetailPage() {
       ganttScroll.removeEventListener("scroll", fromGantt);
     };
   }, [tableScroll, ganttScroll]);
-  const { data, user, updateSchedule, updateCalculation, refresh } = useStore();
+  const stageEditor = useRef(createStageEditor([]));
+  const stageEditorId = useRef<string | null>(null);
+  const { data, user, updateSchedule, patchScheduleStage, updateCalculation, refresh } = useStore();
 
   if (!user) return null;
   const schedule = data.schedules.find(
     (s) => s.id === params.id && s.orgId === user.orgId
   );
   if (!schedule) return <ErrorState title="ГПР не найден" />;
+  if (stageEditorId.current !== schedule.id) {
+    stageEditor.current = createStageEditor(schedule.stages);
+    stageEditorId.current = schedule.id;
+  } else if (!stageEditor.current.pending()) {
+    stageEditor.current.reset(schedule.stages);
+  }
+
+  function editStage(stageId: string, edit: (stage: GprStage) => GprStage) {
+    void stageEditor.current.change(stageId, edit, (stage) => patchScheduleStage(schedule!.id, stage));
+  }
 
   const cal = schedule.calendar;
   const calc = data.calculations.find((c) => c.id === schedule.calculationId);
@@ -153,18 +166,12 @@ export default function GprDetailPage() {
   }
 
   function patchResource(stageId: string, resourceId: string, patch: Partial<GprStageResource>) {
-    updateSchedule(schedule!.id, {
-      stages: schedule!.stages.map((stage) =>
-        stage.id === stageId
-          ? {
-              ...stage,
-              resources: (stage.resources ?? []).map((resource) =>
-                resource.id === resourceId ? { ...resource, ...patch } : resource
-              ),
-            }
-          : stage
+    editStage(stageId, (stage) => ({
+      ...stage,
+      resources: (stage.resources ?? []).map((resource) =>
+        resource.id === resourceId ? { ...resource, ...patch } : resource
       ),
-    });
+    }));
   }
 
   function patchPosition(positionId: string, patch: Partial<CalcPosition>) {
@@ -516,7 +523,7 @@ export default function GprDetailPage() {
             addingWork.current = true;
             const today = new Date().toISOString().slice(0, 10);
             const stage = { id: `gs-${crypto.randomUUID()}`, name: name.trim(), start: today, end: today, sequence: schedule.stages.length + 1, crewSize: 0, createdBy: user.id };
-            void updateSchedule(schedule.id, { stages: [...schedule.stages, stage] }).then(() => {
+            void stageEditor.current.add(stage, (next) => patchScheduleStage(schedule.id, next)).then(() => {
               form.reset();
               toast.success("Вид работ добавлен", {
                 duration: 10_000,
@@ -738,11 +745,8 @@ export default function GprDetailPage() {
                 title={gprStageLabel(stage).title}
                 aria-label={`Название этапа ${stage.sequence}`}
                 onChange={(e) => {
-                  updateSchedule(schedule.id, {
-                    stages: schedule.stages.map((s) =>
-                      s.id === stage.id ? { ...s, name: e.target.value } : s
-                    ),
-                  });
+                  const name = e.target.value;
+                  editStage(stage.id, (item) => ({ ...item, name }));
                 }}
               />
               <div className="rounded-lg border border-[var(--tk-line)] bg-white px-3 py-2" data-testid={`stage-work-link-${stage.id}`}>
@@ -762,11 +766,7 @@ export default function GprDetailPage() {
                             const nextNames = checked
                               ? [...new Set([...selected, workName])]
                               : selected.filter((name) => name !== workName);
-                            updateSchedule(schedule.id, {
-                              stages: schedule.stages.map((item) => item.id === stage.id
-                                ? { ...item, workNames: nextNames, workName: nextNames[0] }
-                                : item),
-                            });
+                            editStage(stage.id, (item) => ({ ...item, workNames: nextNames, workName: nextNames[0] }));
                           }}
                         />
                         <span>{workName}</span>
@@ -786,9 +786,7 @@ export default function GprDetailPage() {
                 aria-label={`Численность бригады · ${stage.name}`}
                 onChange={(e) => {
                   const crew = Math.max(0, Number(e.target.value) || 0);
-                  updateSchedule(schedule.id, {
-                    stages: schedule.stages.map((s) => {
-                      if (s.id !== stage.id) return s;
+                  editStage(stage.id, (s) => {
                       const next = { ...s, crewSize: crew, crewSizeManual: crew > 0 };
                       const hours = next.formulaVolume;
                       const shiftHours = next.outputPerShift11h ?? schedule.calendar?.hoursPerShift ?? 11;
@@ -820,7 +818,6 @@ export default function GprDetailPage() {
                           return r;
                         }),
                       };
-                    }),
                   });
                 }}
               />
@@ -836,11 +833,7 @@ export default function GprDetailPage() {
                     const perDay = Number(e.target.value);
                     if (!(perDay > 0)) return;
                     const volume = stage.formulaVolume ?? stage.planVolume ?? 0;
-                    updateSchedule(schedule.id, {
-                      stages: schedule.stages.map((item) => item.id === stage.id
-                        ? { ...item, dailyOutput: perDay, outputManual: true, ...(volume > 0 ? { durationDays: volume / perDay } : {}) }
-                        : item),
-                    });
+                    editStage(stage.id, (item) => ({ ...item, dailyOutput: perDay, outputManual: true, ...(volume > 0 ? { durationDays: volume / perDay } : {}) }));
                   }}
                 />
               ) : null}
@@ -857,19 +850,10 @@ export default function GprDetailPage() {
                 }
                 onChange={(e) => {
                   const raw = e.target.value.trim();
-                  updateSchedule(schedule.id, {
-                    stages: schedule.stages.map((s) =>
-                      s.id === stage.id
-                        ? {
-                            ...s,
-                            planVolume:
-                              raw === ""
-                                ? null
-                                : Number(raw) || 0,
-                          }
-                        : s
-                    ),
-                  });
+                  editStage(stage.id, (item) => ({
+                    ...item,
+                    planVolume: raw === "" ? null : Number(raw) || 0,
+                  }));
                 }}
               />
               <Input
@@ -879,16 +863,8 @@ export default function GprDetailPage() {
                 title="Часов в смене"
                 aria-label={`Часов в смене · ${stage.name}`}
                 onChange={(e) => {
-                  updateSchedule(schedule.id, {
-                    stages: schedule.stages.map((s) =>
-                      s.id === stage.id
-                        ? {
-                            ...s,
-                            hoursPerShift: Number(e.target.value) || 8,
-                          }
-                        : s
-                    ),
-                  });
+                  const hoursPerShift = Number(e.target.value) || 8;
+                  editStage(stage.id, (item) => ({ ...item, hoursPerShift }));
                 }}
               />
               <div className="flex items-center text-xs text-[var(--tk-muted)]">
