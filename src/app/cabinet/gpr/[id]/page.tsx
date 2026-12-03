@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { api, downloadUrl } from "@/lib/api";
 import { GPR_LINKED_ROW_PX, PlanFactGantt } from "@/components/plan-fact-gantt";
 import { GprDeadlinePanel } from "@/components/gpr-deadline-panel";
-import { manualDraftRowsNote } from "@/lib/commercial-packages";
+import { assumedMachineEstimate, crewDurationQuote, manualDraftRowsNote } from "@/lib/commercial-packages";
 import { GprResourceTree } from "@/components/gpr-resource-tree";
 import { collectCalendarWarnings } from "@/lib/calendar-availability";
 import { bucketsFromPositions, missingRatesInBucket } from "@/lib/cost-engine";
@@ -789,16 +789,30 @@ export default function GprDetailPage() {
                   updateSchedule(schedule.id, {
                     stages: schedule.stages.map((s) => {
                       if (s.id !== stage.id) return s;
-                      const next = { ...s, crewSize: crew, crewSizeManual: true };
+                      const next = { ...s, crewSize: crew, crewSizeManual: crew > 0 };
                       const hours = next.formulaVolume;
                       const shiftHours = next.outputPerShift11h ?? schedule.calendar?.hoursPerShift ?? 11;
                       const shifts = next.durationShifts ?? schedule.calendar?.shiftsPerDay ?? 2;
-                      const fromCrew = next.benchmarkSource?.startsWith("Нормативные часы") && crew > 0 && hours != null && hours > 0
-                        ? Math.max(1, hours / (crew * shiftHours * shifts))
-                        : next.durationDays;
+                      const machineStage = /маш\.-ч|парк задаёт ПТО|Оценка при \d+ машин/u.test(next.durationNote ?? "");
+                      const quoted = next.benchmarkSource?.startsWith("Нормативные часы") && crew > 0 && hours != null && hours > 0
+                        ? crewDurationQuote(hours, crew, shiftHours, shifts, machineStage ? "маш.-ч" : "чел.-ч")
+                        : null;
+                      const cleared = machineStage && crew <= 0 && hours != null && hours > 0
+                        ? assumedMachineEstimate(hours, shiftHours, shifts)
+                        : null;
                       return {
                         ...next,
-                        ...(fromCrew != null && next.benchmarkSource?.startsWith("Нормативные часы") ? { durationDays: fromCrew, mechanismCount: crew } : {}),
+                        ...(quoted ? {
+                          durationDays: quoted.days,
+                          mechanismCount: crew,
+                          durationBasis: "output_shift" as const,
+                          durationNote: quoted.note + ((next.durationNote ?? "").includes("Производительность не пересчитана") ? " Зима и север длительность не меняют. Производительность не пересчитана." : ""),
+                        } : cleared ? {
+                          durationDays: undefined,
+                          mechanismCount: null,
+                          durationBasis: "unconfirmed" as const,
+                          durationNote: cleared,
+                        } : {}),
                         resources: (next.resources ?? []).map((r) => {
                           if (r.kind === "labor" && /бригада/i.test(r.name)) {
                             return { ...r, quantity: crew };

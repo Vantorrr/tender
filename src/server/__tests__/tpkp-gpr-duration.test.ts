@@ -227,4 +227,54 @@ describe("p-tpkp GPR duration from estimate hours", () => {
     expect(work.dependsOn).toBe(prep.id);
     expect(work.start > prep.end).toBe(true);
   });
+
+  it("does not let an old automatic crew of 2 rewrite a machine stage the note counted at 1", () => {
+    const created = createManualProcurement("u-ruk", { title: "Траншея без парка", region: "Ямал" });
+    sendProcurementToCalculation("u-ruk", created.id);
+    const draft = readAppData().calculations.find((item) => item.procurementId === created.id && item.kind === "resource_draft")!;
+    updateCalculation("u-ruk", draft.id, {
+      positions: [
+        {
+          id: "trench",
+          code: "ФЕР01-01-001",
+          name: "Разработка грунта в траншеях с погрузкой в самосвалы",
+          unit: "м3",
+          quantity: 1000,
+          rate: 0,
+          isWorkItem: true,
+          sourceSectionName: "Земляные",
+          sourceWorkName: "Разработка грунта в траншеях с погрузкой в самосвалы",
+          machineHours: 22600.43,
+        },
+      ],
+    });
+    createProcurementSchedule("u-ruk", created.id);
+    const schedule = readAppData().schedules.find((item) => item.procurementId === created.id)!;
+    const trench = schedule.stages.find((stage) => stage.name.includes("траншеях"))!;
+    expect(trench.durationDays).toBeUndefined();
+    expect(trench.durationNote).toMatch(/Для срока 30\/60\/90 сут\. нужно 35\/18\/12 машин/);
+    mutateAppData((data) => {
+      const stored = data.schedules.find((item) => item.id === schedule.id)!;
+      delete stored.scheduleLogic;
+      stored.stages = stored.stages.map((stage) => stage.id === trench.id ? { ...stage, crewSize: 2 } : stage);
+      return data;
+    });
+    recalculateGprSchedule("u-ruk", schedule.id);
+    const kept = readAppData().schedules.find((item) => item.id === schedule.id)!;
+    const still = kept.stages.find((stage) => stage.name.includes("траншеях"))!;
+    expect(still.durationDays ?? 0).toBe(0);
+    expect(still.durationNote).toMatch(/Для срока 30\/60\/90 сут\. нужно 35\/18\/12 машин/);
+    expect(still.durationNote).not.toMatch(/514/);
+    mutateAppData((data) => {
+      const stored = data.schedules.find((item) => item.id === schedule.id)!;
+      delete stored.scheduleLogic;
+      stored.stages = stored.stages.map((stage) => stage.id === still.id ? { ...stage, crewSize: 2, crewSizeManual: true } : stage);
+      return data;
+    });
+    recalculateGprSchedule("u-ruk", schedule.id);
+    const typed = readAppData().schedules.find((item) => item.id === schedule.id)!.stages.find((stage) => stage.name.includes("траншеях"))!;
+    expect(typed.durationDays).toBe(514);
+    expect(typed.mechanismCount).toBe(2);
+    expect(typed.durationNote).toMatch(/\(2 × 11 ч × 2 смены\)\) = 514 дн\./);
+  });
 });
