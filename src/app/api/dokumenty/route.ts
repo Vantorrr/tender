@@ -40,7 +40,7 @@ function inferCategory(
   if (/smeta|смет/i.test(fileName)) return "estimate";
   if (/dogovor|договор|контракт/i.test(fileName)) return "contract";
   if (/tz|тз|извещ|техническ.{0,12}задан/i.test(fileName)) return "tz";
-  if (/\.gsfx$/i.test(fileName)) return "estimate";
+  if (/\.gsfx$/i.test(fileName)) return "other";
   if (/\.(zip|rar|7z|tar|gz|tgz)$/i.test(fileName) || /\.tar\.gz$/i.test(fileName)) return "archive";
   return "general";
 }

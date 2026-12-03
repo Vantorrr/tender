@@ -7,7 +7,7 @@ import { rollupWorkSections } from "@/server/estimate-rollup";
 import { refineNote } from "@/server/model-note";
 import { protectNumericDots, restoreNumericDots } from "@/lib/sentences";
 import { extractDocumentText, ocrConfigured } from "@/server/ocr";
-import { isNumericUnit } from "@/lib/estimate-noise";
+import { isApprovalBanner, isNumericUnit } from "@/lib/estimate-noise";
 import { inspectLsrWorkbook, parseLsrWorkbook } from "@/server/lsr-sheet";
 import { readZipEntries } from "@/server/safe-archive";
 import type {
@@ -447,6 +447,7 @@ export async function parseGrandBuffer(buf: Buffer): Promise<GrandParse | null> 
       /^(?:чел\.?\s*[-.]?\s*час|чел\.?\s*[-.]?\s*ч|н\s*[-.]\s*ч)$/iu.test(unit.trim()) &&
       Boolean(code) && !/^(?:затраты труда|трудозатраты|всего по позиции|итого)/iu.test(name)
     );
+    if (isApprovalBanner(name, code) || isApprovalBanner(label)) return;
     if ((!/^\d+$/.test(label) && !namedLaborResource) || (!isRateCode(code) && !namedLaborResource)) return;
     const quantity = asNumber(row.getCell(9).value) ?? asNumber(row.getCell(7).value);
     if (!name || quantity == null || quantity === 0) return;
@@ -876,12 +877,12 @@ function analyzeGsfx(fileName: string, buf: Buffer): UploadAnalysis {
   }
   return {
     title: fileName.replace(/\.gsfx$/i, "") || fileName,
-    analyticalNote: `Формат .gsfx не поддерживается, нужна xlsx-версия. Контейнер ГРАНД-Смета сохранён одним файлом. Properties.txt, Data.xml и Data.sign не выносятся отдельными документами и не считаются ошибкой разбора.${inside}`,
+    analyticalNote: `Файл не разобран, нужен экспорт в xlsx. Контейнер .gsfx сохранён как есть: Properties.txt, Data.xml и Data.sign не выносятся отдельными документами.${inside}`,
     citations: [],
     highlights: [{
       id: "h-gsfx",
-      text: "формат не поддерживается, нужна xlsx-версия",
-      reason: "Служебные файлы контейнера оставлены внутри. Для строк сметы нужна выгрузка xlsx.",
+      text: "файл не разобран, нужен экспорт в xlsx",
+      reason: "Схемы Data.xml в поставке нет. Для строк сметы выгрузите книгу xlsx из ГРАНД-Сметы.",
       severity: "info",
       page: 1,
     }],
@@ -1298,7 +1299,7 @@ async function analyzeGenericWorkbook(fileName: string, buf: Buffer): Promise<Up
       const name = cellText(row.getCell(header.name!).value);
       const quantity = asNumber(row.getCell(header.quantity!).value);
       const unit = cellText(row.getCell(header.unit!).value);
-      if (!name || quantity == null || quantity <= 0 || !unit) return;
+      if (!name || quantity == null || quantity <= 0 || !unit || isApprovalBanner(name, header.code ? cellText(row.getCell(header.code).value) : "")) return;
       const rate = header.rate ? asNumber(row.getCell(header.rate).value) : null;
       const position = {
         code: header.code ? cellText(row.getCell(header.code).value) : "",

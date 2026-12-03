@@ -57,9 +57,10 @@ export default function PolzovateliPage() {
   const [form, setForm] = useState({
     name: "",
     email: "",
-    password: "Demo123!",
+    password: "",
     role: "tender" as Role,
   });
+  const [nextPassword, setNextPassword] = useState("");
 
   if (!user) return null;
 
@@ -130,6 +131,9 @@ export default function PolzovateliPage() {
                   <div className="space-y-1">
                     <Label>Пароль</Label>
                     <Input
+                      type="password"
+                      autoComplete="new-password"
+                      placeholder="Не короче 8 символов"
                       value={form.password}
                       onChange={(e) =>
                         setForm((f) => ({ ...f, password: e.target.value }))
@@ -165,6 +169,10 @@ export default function PolzovateliPage() {
                         toast.error("Заполните ФИО и email");
                         return;
                       }
+                      if (form.password.trim().length < 8) {
+                        toast.error("Укажите пароль не короче 8 символов");
+                        return;
+                      }
                       createUser({
                         name: form.name,
                         email: form.email,
@@ -179,7 +187,7 @@ export default function PolzovateliPage() {
                       setForm({
                         name: "",
                         email: "",
-                        password: "Demo123!",
+                        password: "",
                         role: "tender",
                       });
                     }}
@@ -209,7 +217,10 @@ export default function PolzovateliPage() {
                 <TableRow
                   key={u.id}
                   className="cursor-pointer"
-                  onClick={() => setSelectedId(u.id)}
+                  onClick={() => {
+                    setSelectedId(u.id);
+                    setNextPassword("");
+                  }}
                   data-state={selectedId === u.id ? "selected" : undefined}
                 >
                   <TableCell>
@@ -303,6 +314,32 @@ export default function PolzovateliPage() {
                         </label>
                       ))}
                     </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label>Новый пароль</Label>
+                    <Input
+                      type="password"
+                      autoComplete="new-password"
+                      placeholder="Не короче 8 символов"
+                      value={nextPassword}
+                      onChange={(event) => setNextPassword(event.target.value)}
+                    />
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        if (!selected) return;
+                        if (nextPassword.trim().length < 8) {
+                          toast.error("Укажите пароль не короче 8 символов");
+                          return;
+                        }
+                        updateUser(selected.id, { password: nextPassword.trim() });
+                        setNextPassword("");
+                        toast.success("Пароль обновлён. Старый больше не действует.");
+                      }}
+                    >
+                      Сменить пароль
+                    </Button>
                   </div>
 
                   {canIssueKey ? (

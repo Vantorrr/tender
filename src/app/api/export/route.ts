@@ -6,6 +6,7 @@ import {
   buildMoneyXlsx,
   buildPlanFactXlsx,
   buildRisksXlsx,
+  buildAnalyticalNotePdf,
   buildSmetaExportXlsx,
 } from "@/server/export";
 import { assertSection } from "@/server/acl";
@@ -30,6 +31,7 @@ function assertExportSection(user: User, kind: string | null) {
     "risks-xlsx": "riski",
     "planfact-xlsx": "proizvodstvo",
     "smeta-xlsx": "obmen",
+    "note-pdf": "dokumenty",
     "dir-template": "spravochniki",
   };
   const section = kind ? map[kind] : undefined;
@@ -110,6 +112,16 @@ export async function GET(req: Request) {
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
       );
     }
+    if (kind === "note-pdf") {
+      const doc = data.documents.find((item) => item.id === id);
+      if (!doc) return json({ error: "Документ не найден" }, 404);
+      assertExportOrg(user, doc.orgId);
+      return fileResponse(
+        await buildAnalyticalNotePdf(id),
+        `zapiska-${id}.pdf`,
+        "application/pdf"
+      );
+    }
     if (kind === "dir-template") {
       const type = (searchParams.get("type") ?? "normy") as
         | "normy"
@@ -134,6 +146,7 @@ export async function GET(req: Request) {
           "risks-xlsx",
           "planfact-xlsx",
           "smeta-xlsx",
+          "note-pdf",
           "dir-template",
         ],
       },

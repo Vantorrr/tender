@@ -3,214 +3,126 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/page-header";
 import { canOpenCabinetPath } from "@/components/cabinet/nav";
-import { ROLE_LABELS } from "@/lib/roles";
 import { useStore } from "@/lib/store";
 
-/**
- * Критерии приёмки 1–11 из Приложения №1 к Договору TMA361 (конец ТЗ).
- * Это сценарии приёмки, не список модулей §§1–12.
- */
-const acceptanceScenarios = [
+const scenarios: Array<{ title: string; route: string; steps: string[] }> = [
   {
-    n: 1,
-    title: "Суперадмин создаёт пользователя, выдаёт роль; пользователь входит в ЛК",
+    title: "Вход и роли",
     route: "/cabinet/polzovateli",
-    steps:
-      "Суперадмин (или администратор) создаёт учётную запись в «Пользователи», назначает роль и права на разделы. Новый пользователь входит через /login паролем (или секретным ключом для суперадмина/администратора).",
+    steps: [
+      "Откройте страницу входа и войдите почтой и паролем. Суперадмин и администратор могут войти секретным ключом, если он им выдан.",
+      "В разделе «Пользователи» суперадмин или администратор создаёт учётную запись: фамилия, почта, пароль не короче 8 символов и роль.",
+      "Для выбранного человека там же меняют роль, права на разделы и пароль. Секретный ключ выдаётся один раз и сразу заменяет предыдущий.",
+      "Заблокированная учётная запись не входит, пока её не разблокируют в этой же карточке.",
+    ],
   },
   {
-    n: 2,
-    title: "Открывается лента закупок и карточка тендера (из согласованного источника)",
+    title: "Лента закупок",
     route: "/cabinet/zakupki",
-    steps:
-      "Откройте ленту закупок, фильтры и карточку тендера со вложениями. В локальной настройке синхронизируется открытая лента «Норникеля»; закрытые ЭТП подключаются отдельными согласованными адаптерами. Синхронизация показывает только данные источника.",
+    steps: [
+      "Откройте «Закупки». В ленте видны закупки своей организации.",
+      "Новую закупку можно создать кнопкой «Создать вручную» или обновить ленту кнопкой синхронизации.",
+      "Карточка закупки собирает документы, анализ и переход к расчёту.",
+    ],
   },
   {
-    n: 3,
-    title: "Документы загружаются; формируется аналитическая записка",
+    title: "Документы и записка",
     route: "/cabinet/dokumenty",
-    steps:
-      "Загрузите PDF/DOC/DOCX/XLSX или архив ZIP/RAR в карточку закупки. Система разбирает поддерживаемые вложения и формирует аналитические заметки с цитатами (PDF страница / DOC или DOCX абзац / XLSX лист и ячейка), подсветками и версиями. Нераспознанные документы остаются в карточке с объяснением. Повторный разбор и экспорт записки — в карточке документа.",
+    steps: [
+      "В карточке закупки загрузите PDF, DOC, DOCX, XLSX или архив ZIP/RAR.",
+      "Откройте документ: текст записки, цитаты с листом, ячейкой или абзацем и подсветки.",
+      "«Обновить сводку» перечитывает файл без модели. «Полный анализ ИИ» запускается отдельно, кнопкой.",
+      "«Экспорт записки PDF» скачивает текст записки и список цитат с координатами источника.",
+    ],
   },
   {
-    n: 4,
-    title: "Черновой расчёт рассчитывается и сохраняется по справочникам Заказчика",
+    title: "Расчёт",
     route: "/cabinet/raschety",
-    steps:
-      "Расчёт берёт ставки из текущей версии справочников и считает итог, накладные расходы, сметную прибыль и сценарии. Выгрузка Excel и PDF и решение об участии — в карточке расчёта.",
+    steps: [
+      "Из карточки закупки отправьте смету в расчёт. В списке черновик отделён от неизменяемого оригинала заказчика.",
+      "Откройте черновик: ставки берутся из текущего справочника, итог и сценарий считаются на карточке.",
+      "Выгрузите расчёт в Excel или PDF кнопками на карточке. Решение об участии ставится там же.",
+    ],
   },
   {
-    n: 5,
-    title:
-      "Выполняется обмен со сметным ПО в согласованном на kickoff формате (выгрузка и/или загрузка)",
+    title: "Обмен со сметным ПО",
     route: "/cabinet/obmen",
-    steps:
-      "Раздел «Обмен»: выгрузка работ/объёмов в XLSX и загрузка результатов сметы, сопоставление позиций, версии, контроль расхождений, подтверждение пользователем. Ориентир — XLSX (фикстуры ГРАНД-Смета). Итоговое ПО/формат фиксируются на kickoff.",
+    steps: [
+      "Выберите расчёт и нажмите «Экспорт XLSX»: книга с кодом, названием, единицей и количеством.",
+      "Обратно загрузите эту же книгу или выгрузку Excel из сметной программы кнопкой «Импорт XLSX».",
+      "В истории видно число строк и расхождения объёмов. Совпавший файл расхождений не даёт.",
+      "Подтвердите обмен, когда сверка вас устраивает. Исходная смета и черновик при этом не перезаписываются.",
+    ],
   },
   {
-    n: 6,
-    title: "Создаётся и редактируется упрощённый ГПР",
+    title: "ГПР",
     route: "/cabinet/gpr",
-    steps:
-      "Создайте/откройте график: этапы, сроки, последовательность, ручные правки, календарный вид, версия, выгрузка.",
+    steps: [
+      "График появляется из расчёта по закупке. Список показывает версию и число этапов.",
+      "Откройте график: этапы, сроки, связи и календарь.",
+      "Даты и длительность правятся в календаре, зависимые этапы пересчитываются. Выгрузка графика есть на карточке.",
+    ],
   },
   {
-    n: 7,
-    title: "Заполняется и отображается простой денежный план",
+    title: "Денежный план",
     route: "/cabinet/dengi",
-    steps:
-      "Авансы, поступления, ключевые выплаты; фильтр неделя/месяц; сводка; ручные правки названий; Excel-выгрузка.",
+    steps: [
+      "План появляется после расчёта по закупке. В нём авансы, поступления и списания.",
+      "Смените период кнопками недели и месяца, чтобы увидеть сводку.",
+      "Название строки можно поправить вручную. «Экспорт Excel» скачивает план.",
+    ],
   },
   {
-    n: 8,
-    title: "Формируется реестр договорных рисков-помощника",
+    title: "Риски договора",
     route: "/cabinet/riski",
-    steps:
-      "Загрузите/разберите текст договора. Помощник строит реестр замечаний с опорой на цитаты (не юрэкспертиза). Статусы обработки и решение сотрудника — в карточке; выгрузка реестра доступна.",
+    steps: [
+      "Загрузите договор в документы закупки, затем откройте «Риски».",
+      "«Разобрать договор» ищет в тексте штрафы, сроки оплаты, односторонний отказ, ответственность, гарантию и подсудность и прикладывает цитату.",
+      "У замечания можно сменить статус. «Экспорт» скачивает реестр в Excel. Это не юридическое заключение.",
+    ],
   },
   {
-    n: 9,
-    title: "Ведется план/факт; отображается сводка руководителю",
+    title: "План и факт",
     route: "/cabinet/proizvodstvo",
-    steps:
-      "Проекты/объекты, план, ввод факта, отклонения и сводки. Руководитель видит сводку в разделе производства (и на главной кабинета).",
+    steps: [
+      "Откройте «Производство · план/факт» и выберите проект.",
+      "Сверьте план работ с введённым фактом за период. Отклонения видны на той же странице.",
+      "Сводка руководителя собрана на этой странице и на главной кабинета. Excel выгружается кнопкой экспорта.",
+    ],
   },
-  {
-    n: 10,
-    title: "Данные организаций разделены",
-    route: "/cabinet/admin",
-    steps:
-      "Каждая организация видит только свои закупки/документы/расчёты. Проверка: пользователь org-beta не видит данные org-alfa. Журнал действий и цепочка — в админке.",
-  },
-  {
-    n: 11,
-    title: "Передана краткая инструкция по основным сценариям",
-    route: "/cabinet/instrukciya",
-    steps:
-      "Эта страница и есть краткая инструкция по критериям приёмки 1–11. Демо-учётки ниже — для проверки сценариев на синтетических данных.",
-  },
-];
-
-const accounts = [
-  { role: "superadmin" as const, email: "super@tenderkontur.ru", password: "Super123!", key: "TK-SUPER-361-IRINA" },
-  { role: "rukovoditel" as const, email: "ruk@alfastroy.ru", password: "Ruk123!", key: "" },
-  { role: "tender" as const, email: "tender@alfastroy.ru", password: "Tender123!", key: "" },
-  { role: "smetchik" as const, email: "smeta@alfastroy.ru", password: "Smeta123!", key: "" },
-  { role: "otvetstvennyy" as const, email: "object@alfastroy.ru", password: "Object123!", key: "" },
-  { role: "admin" as const, email: "admin@alfastroy.ru", password: "Admin123!", key: "TK-ADMIN-361-ALFA" },
-  { role: "tender" as const, email: "tender@betain.ru", password: "Beta123!", key: "", note: "орг. Бета — изоляция" },
 ];
 
 export default function InstrukciyaPage() {
   const { user } = useStore();
   return (
-    <div>
+    <div data-testid="work-instruction">
       <PageHeader
-        title="Инструкция по основным сценариям"
-        description="Критерии приёмки 1–11 из ТЗ (Приложение №1 к Договору TMA361). Приёмка — на согласованных данных Заказчика; ниже — путь проверки в кабинете."
+        title="Как работать"
+        description="Короткие шаги по разделам кабинета. Описано только то, что есть на экране."
       />
-
-      <section className="mb-8 overflow-x-auto rounded-xl border border-[var(--tk-line)] bg-white/80">
-        <div className="border-b border-[var(--tk-line)] px-4 py-3 font-[family-name:var(--font-display)]">
-          Учётные записи (демо)
-        </div>
-        <table className="tk-mobile-rows w-full text-sm">
-          <thead>
-            <tr className="border-b border-[var(--tk-line)] text-left text-[var(--tk-muted)]">
-              <th className="px-4 py-2 font-medium">Роль</th>
-              <th className="px-4 py-2 font-medium">Логин</th>
-              <th className="px-4 py-2 font-medium">Пароль</th>
-              <th className="px-4 py-2 font-medium">Секретный ключ</th>
-            </tr>
-          </thead>
-          <tbody>
-            {accounts.map((a) => (
-              <tr key={a.email} className="border-b border-[var(--tk-line)] last:border-0">
-                <td className="px-4 py-2" data-label="Роль">
-                  {ROLE_LABELS[a.role]}
-                  {"note" in a && a.note ? (
-                    <span className="block text-xs text-[var(--tk-muted)]">
-                      {a.note}
-                    </span>
-                  ) : null}
-                </td>
-                <td className="px-4 py-2 font-mono text-xs break-all" data-label="Логин">{a.email}</td>
-                <td className="px-4 py-2 font-mono text-xs" data-label="Пароль">{a.password}</td>
-                <td className="px-4 py-2 font-mono text-xs break-all" data-label="Секретный ключ">{a.key || "—"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
-
       <ol className="space-y-3">
-        {acceptanceScenarios.map((s) => (
-          <li
-            key={s.n}
-            className="rounded-xl border border-[var(--tk-line)] bg-white/80 p-4"
-          >
+        {scenarios.map((scenario, index) => (
+          <li key={scenario.title} className="rounded-xl border border-[var(--tk-line)] bg-white/80 p-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h2 className="font-[family-name:var(--font-display)] text-base">
-                {s.n}. {s.title}
+                {index + 1}. {scenario.title}
               </h2>
-              {user && canOpenCabinetPath(user, s.route) ? (
-                <Link
-                  href={s.route}
-                  className="text-sm text-[var(--tk-copper-deep)] underline"
-                >
-                  {s.route}
+              {user && canOpenCabinetPath(user, scenario.route) ? (
+                <Link href={scenario.route} className="text-sm text-[var(--tk-copper-deep)] underline">
+                  {scenario.route}
                 </Link>
               ) : (
-                <span className="text-sm text-[var(--tk-muted)]">{s.route}</span>
+                <span className="text-sm text-[var(--tk-muted)]">{scenario.route}</span>
               )}
             </div>
-            <p className="mt-2 text-sm leading-relaxed text-[var(--tk-ink-soft)]">
-              {s.steps}
-            </p>
+            <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm leading-relaxed text-[var(--tk-ink-soft)]">
+              {scenario.steps.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ol>
           </li>
         ))}
       </ol>
-
-      <section className="mt-8 rounded-xl border border-[var(--tk-line)] bg-[linear-gradient(120deg,rgba(27,58,75,0.06),rgba(184,107,43,0.08))] p-5 text-sm">
-        <h2 className="font-[family-name:var(--font-display)] text-base">
-          Модули кабинета (справочно)
-        </h2>
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-[var(--tk-ink-soft)]">
-          <li>
-            Администрирование, журнал, цепочка артефактов:{" "}
-            {user && canOpenCabinetPath(user, "/cabinet/admin") ? (
-              <Link className="underline" href="/cabinet/admin">/cabinet/admin</Link>
-            ) : (
-              <span>/cabinet/admin</span>
-            )}
-          </li>
-          <li>
-            Справочники (нормы/расценки/цены/профиль):{" "}
-            {user && canOpenCabinetPath(user, "/cabinet/spravochniki") ? (
-              <Link className="underline" href="/cabinet/spravochniki">/cabinet/spravochniki</Link>
-            ) : (
-              <span>/cabinet/spravochniki</span>
-            )}
-          </li>
-          <li>
-            Обмен со сметным ПО:{" "}
-            {user && canOpenCabinetPath(user, "/cabinet/obmen") ? (
-              <Link className="underline" href="/cabinet/obmen">/cabinet/obmen</Link>
-            ) : (
-              <span>/cabinet/obmen</span>
-            )}
-          </li>
-          <li>
-            Разбор документов ориентирован на ГРАНД-Смета 2022.3 (локальная смета,
-            приказ № 421). Цифры — из ячеек/абзацев/OCR; записка только по ним.
-            Итоговое сметное ПО фиксируется на kickoff.
-          </li>
-          <li>
-            Мелкие замечания по интерфейсу, не блокирующие сценарии 1–11, не
-            являются основанием для отказа в приёмке (по ТЗ).
-          </li>
-        </ul>
-      </section>
     </div>
   );
 }

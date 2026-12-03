@@ -98,7 +98,7 @@ export const STATUS_LABELS = {
 } as const;
 
 export function documentListStatus(fileName: string, status: keyof typeof STATUS_LABELS): string {
-  if (/\.gsfx$/i.test(fileName)) return "формат не поддерживается, нужна xlsx-версия";
+  if (/\.gsfx$/i.test(fileName)) return "файл не разобран, нужен экспорт в xlsx";
   return STATUS_LABELS[status];
 }
 

@@ -1,6 +1,6 @@
 import { getBootstrap, saveContractReview, updateRisk } from "@/server/repo";
 import { readAppData } from "@/server/db";
-import { reviewContractText } from "@/server/contract-risk";
+import { parseContractRisksDetailed } from "@/server/contract-risk";
 import { withSection, json } from "@/server/http";
 import type { RiskRegistry } from "@/lib/types";
 
@@ -32,9 +32,15 @@ export async function PATCH(req: Request) {
         .trim();
       const contractText = body.contractText?.trim() || fromDocuments;
       try {
-        const review = await reviewContractText(contractText);
+        const parsed = parseContractRisksDetailed(contractText);
+        const review = {
+          label: parsed.remarks.length
+            ? "Локальный разбор по тексту договора"
+            : "Локальный разбор: в тексте нет фраз из чек-листа",
+          remarks: parsed.remarks,
+        };
         saveContractReview(user.id, body.id, review);
-        return json({ ...getBootstrap(user), reviewLabel: review.label, reviewMode: review.mode });
+        return json({ ...getBootstrap(user), reviewLabel: review.label, reviewMode: "local" });
       } catch (error) {
         return json({ error: error instanceof Error ? error.message : "Разбор договора не выполнен" }, 400);
       }
