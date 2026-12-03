@@ -84,6 +84,7 @@ describe("rate cipher and schedule text", () => {
     expect(scheduleDurationReading("5 месяцев с даты подписания договора.")).toMatchObject({ calendarDays: 150 });
     expect(scheduleDurationReading("5 месяцев с даты подписания.")?.method).toMatch(/30 дней/);
     expect(deadlineDateFromText("Срок работ до 15.10.2027.")).toBe("2027-10-15");
+    expect(deadlineDateFromText("Срок работ с 01.03.2027 до 15.10.2027.")).toBe("2027-10-15");
     expect(deadlineDateFromText("Окончание не позднее 30 ноября 2027 г.")).toBe("2027-11-30");
     expect(deadlineDateFromText("Срок подачи заявки не позднее 15 ноября 2026 г.")).toBeNull();
     expect(deadlineDateFromText("Срок подачи заявок до 01.11.2026. Срок работ до 15.10.2027.")).toBe("2027-10-15");

@@ -165,21 +165,39 @@ export function calendarDurationDays(text: string): number | null {
   return scheduleDurationReading(text)?.calendarDays ?? null;
 }
 
+/** `.` inside `01.03.2027` is not a sentence end. A real stop is `.` before a space. */
+function sentenceBreakBefore(text: string, before: number): number {
+  for (let i = before - 1; i >= 0; i -= 1) {
+    const ch = text[i];
+    if (ch === "\n" || ch === "!" || ch === "?") return i;
+    if (ch === "." && /\s/u.test(text[i + 1] ?? " ")) return i;
+  }
+  return -1;
+}
+
+function sentenceBreakAfter(text: string, from: number): number {
+  for (let i = from; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "\n" || ch === "!" || ch === "?") return i;
+    if (ch === "." && /\s/u.test(text[i + 1] ?? " ")) return i;
+  }
+  return text.length;
+}
+
 /** The clause that holds the date, not the neighboring sentence. */
 function deadlineContextOk(text: string, index: number, length: number): boolean {
-  const sentenceStart = Math.max(
-    text.lastIndexOf("\n", index - 1),
-    text.lastIndexOf(".", index - 1),
-    text.lastIndexOf("!", index - 1),
-    text.lastIndexOf("?", index - 1),
-  ) + 1;
-  const after = text.slice(index + length);
-  const right = [".", "!", "?", "\n", ";", ","].reduce((nearest, mark) => {
-    const at = after.indexOf(mark);
-    return at >= 0 && at < nearest ? at : nearest;
-  }, after.length);
+  const sentenceStart = sentenceBreakBefore(text, index) + 1;
+  const sentenceEnd = sentenceBreakAfter(text, index + length);
   const clauseStart = Math.max(sentenceStart, text.lastIndexOf(";", index - 1) + 1, text.lastIndexOf(",", index - 1) + 1);
-  const clause = text.slice(clauseStart, index + length + right).trim();
+  const clauseEnd = (() => {
+    const rest = text.slice(index + length, sentenceEnd);
+    const stop = [";", ","].reduce((nearest, mark) => {
+      const at = rest.indexOf(mark);
+      return at >= 0 && at < nearest ? at : nearest;
+    }, rest.length);
+    return index + length + stop;
+  })();
+  const clause = text.slice(clauseStart, clauseEnd).trim();
   if (OTHER_PERIOD_CUE.test(clause)) return false;
   if (WORK_DURATION_CUE.test(clause) || /окончан/iu.test(clause)) return true;
   const earlier = text.slice(sentenceStart, clauseStart).split(/[;,]\s*/u);
