@@ -71,9 +71,6 @@
   "sleeperStack": [
     { "role": "Такелажники", "count": 2, "kind": "labor" }
   ],
-  "tamper": [
-    { "role": "Землекоп", "count": 1, "kind": "labor" }
-  ],
   "siteCleanup": [
     { "role": "Рабочий", "count": 1, "kind": "labor" }
   ],
