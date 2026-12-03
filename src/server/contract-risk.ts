@@ -23,16 +23,16 @@ type Rule = {
 
 const RULES: Rule[] = [
   {
-    id: "penalty-delay",
-    pattern: /штраф[^.\n]{0,120}(срок|сутк|дн)|неустойк/i,
-    text: "Штрафные санкции за нарушение сроков",
+    id: "penalty-daily",
+    pattern: /(?:штраф|неустойк|пен\p{L}*)[^.\n]{0,180}(?:в\s+сутки|за\s+каждый\s+день)|(?:в\s+сутки|за\s+каждый\s+день)[^.\n]{0,80}(?:штраф|неустойк|пен)/iu,
+    text: "Штраф или пеня со ставкой в сутки",
     severity: "high",
   },
   {
-    id: "penalty-pct",
-    pattern: /(?:0[.,]\d+\s*%|\d+\s*%\s*в\s*сут)/i,
-    text: "Штраф/пеня с процентной ставкой в сутки",
-    severity: "high",
+    id: "advance",
+    pattern: /аванс/iu,
+    text: "Аванс",
+    severity: "medium",
   },
   {
     id: "security",
@@ -60,7 +60,7 @@ const RULES: Rule[] = [
   },
   {
     id: "liability",
-    pattern: /ответственност\p{L}*\s+сторон|нес[её]т\s+ответственност|ограничен\p{L}*\s+ответственност/iu,
+    pattern: /ответственност\p{L}*\s+сторон|нес\p{L}*\s+ответственност|ограничен\p{L}*\s+ответственност/iu,
     text: "Ответственность сторон",
     severity: "medium",
   },
@@ -84,10 +84,35 @@ const RULES: Rule[] = [
   },
 ];
 
-function excerptAround(text: string, index: number, len: number, window = 90): string {
-  const start = Math.max(0, index - 20);
-  const end = Math.min(text.length, index + len + window);
-  return text.slice(start, end).replace(/\s+/g, " ").trim();
+export type ContractParagraph = {
+  text: string;
+  clause?: string;
+};
+
+const PROGRAM_TEXT = /проверьте цитаты|не юридическ|разбор docx|ии-анализ недоступен|это не замена юридическ|служебн\p{L}*\s+текст/iu;
+
+export function isProgramContractText(text: string): boolean {
+  return PROGRAM_TEXT.test(text);
+}
+
+/** Number at the start of a clause: «5.1.», «п. 12.3», «Статья 7». */
+export function clauseNumberOf(paragraph: string): string | null {
+  const match = paragraph.match(/^(?:статья|пункт|п\.)\s*(\d+(?:\.\d+){0,4})\b|^(\d+(?:\.\d+){0,4})(?:[\.)]\s+|\s+)/iu);
+  return match?.[1] ?? match?.[2] ?? null;
+}
+
+export function needsCustomerChoice(paragraph: string): boolean {
+  return /\[[^\]\n]{1,240}\]/.test(paragraph);
+}
+
+/** Split a contract into whole paragraphs. A numbered line is one clause, not a cut window. */
+export function contractParagraphs(text: string): ContractParagraph[] {
+  const lines = text.split(/\n+/u).map((line) => line.replace(/[ \t]+/gu, " ").trim()).filter(Boolean);
+  const source = lines.length ? lines : [text.replace(/\s+/gu, " ").trim()];
+  return source.filter((line) => line.length >= 8 && !isProgramContractText(line)).map((line) => {
+    const clause = clauseNumberOf(line);
+    return clause ? { text: line, clause } : { text: line };
+  });
 }
 
 export type RiskParseResult = {
@@ -130,6 +155,42 @@ export async function reviewContractText(
   };
 }
 
+function remarkFor(rule: Rule, paragraph: ContractParagraph): ParsedRiskRemark {
+  const choice = needsCustomerChoice(paragraph.text);
+  return {
+    text: choice ? `${rule.text}. Нужно выбрать` : rule.text,
+    sourceExcerpt: paragraph.text,
+    ...(paragraph.clause ? { clause: paragraph.clause } : {}),
+    status: "otkryto",
+    severity: rule.severity,
+  };
+}
+
+export function parseContractParagraphs(paragraphs: ContractParagraph[]): RiskParseResult {
+  const found: ParsedRiskRemark[] = [];
+  const seen = new Set<string>();
+  for (const paragraph of paragraphs) {
+    if (isProgramContractText(paragraph.text)) continue;
+    let penaltyTaken = false;
+    for (const rule of RULES) {
+      if (!rule.pattern.test(paragraph.text)) continue;
+      if (rule.id.startsWith("penalty") && penaltyTaken) continue;
+      const key = `${rule.id}:${paragraph.clause ?? paragraph.text}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (rule.id.startsWith("penalty")) penaltyTaken = true;
+      found.push(remarkFor(rule, paragraph));
+      if (found.length >= 24) break;
+    }
+    if (found.length >= 24) break;
+  }
+  return {
+    remarks: found,
+    status: found.length > 0 ? "ok" : "нет данных",
+    disclaimer: RISK_HELPER_DISCLAIMER,
+  };
+}
+
 export function parseContractRisksDetailed(
   contractText: string | null | undefined
 ): RiskParseResult {
@@ -141,25 +202,5 @@ export function parseContractRisksDetailed(
       disclaimer: RISK_HELPER_DISCLAIMER,
     };
   }
-
-  const found: ParsedRiskRemark[] = [];
-  const seen = new Set<string>();
-  for (const rule of RULES) {
-    const match = rule.pattern.exec(text);
-    if (!match) continue;
-    if (seen.has(rule.id)) continue;
-    seen.add(rule.id);
-    found.push({
-      text: rule.text,
-      sourceExcerpt: excerptAround(text, match.index, match[0].length, rule.excerptWindow),
-      status: "otkryto",
-      severity: rule.severity,
-    });
-  }
-
-  return {
-    remarks: found,
-    status: found.length > 0 ? "ok" : "нет данных",
-    disclaimer: RISK_HELPER_DISCLAIMER,
-  };
+  return parseContractParagraphs(contractParagraphs(text));
 }

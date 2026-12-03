@@ -2616,7 +2616,7 @@ export default function ZakupkaDetailPage() {
                       fileRef.current?.click();
                     }}
                   >
-                    Загрузить договор в риски
+                    Загрузить другой файл
                   </Button>
                   <Button
                     size="sm"
@@ -2648,7 +2648,7 @@ export default function ZakupkaDetailPage() {
                 <ul className="space-y-2">
                   {risk.remarks.map((r) => (
                     <li key={r.id} className="rounded-lg border px-3 py-2">
-                      <div>{r.text}</div>
+                      <div>{r.clause ? `Пункт ${r.clause}. ` : ""}{r.text}</div>
                       <div className="mt-1 text-xs text-[var(--tk-muted)]">
                         «{r.sourceExcerpt}»
                       </div>

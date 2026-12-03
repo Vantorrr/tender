@@ -1,6 +1,7 @@
 import { getBootstrap, saveContractReview, updateRisk } from "@/server/repo";
 import { readAppData } from "@/server/db";
-import { parseContractRisksDetailed } from "@/server/contract-risk";
+import { parseContractParagraphs, parseContractRisksDetailed } from "@/server/contract-risk";
+import { paragraphsFromDocument, selectContractDocuments } from "@/server/contract-source";
 import { withSection, json } from "@/server/http";
 import type { RiskRegistry } from "@/lib/types";
 
@@ -17,22 +18,25 @@ export async function PATCH(req: Request) {
       patch?: Partial<RiskRegistry>;
       action?: "parse";
       contractText?: string;
+      documentIds?: string[];
     };
     if (!body.id) return json({ error: "Не указан id" }, 400);
     if (body.action === "parse") {
       const data = readAppData();
       const risk = data.risks.find((item) => item.id === body.id);
       if (!risk) return json({ error: "Реестр рисков не найден" }, 404);
-      const fromDocuments = data.documents
-        .filter((document) => document.procurementId === risk.procurementId && (
-          document.category === "contract" || /договор|контракт/iu.test(`${document.fileName} ${document.title}`)
-        ))
-        .map((document) => [document.analyticalNote, ...document.citations.map((citation) => citation.text)].filter(Boolean).join("\n"))
-        .join("\n")
-        .trim();
-      const contractText = body.contractText?.trim() || fromDocuments;
+      const own = data.documents.filter((document) => document.procurementId === risk.procurementId);
+      const chosen = selectContractDocuments(own, body.documentIds);
       try {
-        const parsed = parseContractRisksDetailed(contractText);
+        const paragraphs = (await Promise.all(chosen.map((document) => paragraphsFromDocument(document)))).flat();
+        const parsed = paragraphs.length
+          ? parseContractParagraphs(paragraphs)
+          : body.contractText?.trim()
+            ? parseContractRisksDetailed(body.contractText)
+            : null;
+        if (!parsed) {
+          return json({ error: "Среди документов закупки нет проекта договора. Загрузите файл как запасной вариант." }, 400);
+        }
         const review = {
           label: parsed.remarks.length
             ? "Локальный разбор по тексту договора"
