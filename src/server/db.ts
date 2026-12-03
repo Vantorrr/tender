@@ -23,7 +23,7 @@ import {
   ocrConfigured,
 } from "@/server/ocr";
 import { modelConfigured, setLlmTelemetrySink, type LlmCallTelemetry } from "@/server/openrouter";
-import { hashPassword } from "@/server/passwords";
+import { hashPassword, isStoredSecret } from "@/server/passwords";
 import { procurementSourceStatus } from "@/server/procurement-source";
 import { sanitizeSyncDetail } from "@/lib/wave23";
 import { ensureClientNormCatalogs } from "@/server/client-norms";
@@ -184,10 +184,9 @@ function hashSeedUsers(data: AppData): AppData {
   return {
     ...data,
     users: usersForSeed(data.users).map((u) => {
-      const password =
-        u.password && u.password.includes(":")
-          ? u.password
-          : hashPassword(u.password || randomSeedPassword());
+      const password = isStoredSecret(u.password)
+        ? u.password!
+        : hashPassword(u.password || randomSeedPassword());
       const next: AppData["users"][number] = { ...u, password };
       delete next.secretKey;
       delete next.hasSecretKey;

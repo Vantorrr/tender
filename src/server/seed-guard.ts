@@ -1,4 +1,5 @@
 import type { User } from "@/lib/types";
+import { isStoredSecret } from "@/server/passwords";
 
 /**
  * A fresh production database must not be born with any published demo password
@@ -14,7 +15,7 @@ export function usersForSeed(
   const superPassword = (env.superPassword ?? process.env.SUPERADMIN_PASSWORD ?? "").trim();
   const superKey = (env.superKey ?? process.env.SUPERADMIN_SECRET_KEY ?? "").trim();
   return users.flatMap((user) => {
-    if (user.password?.includes(":")) return [user];
+    if (isStoredSecret(user.password)) return [user];
     if (user.role !== "superadmin" || superPassword.length < 8) return [];
     const next: User = { ...user, password: superPassword };
     if (superKey.length >= 8) next.secretKey = superKey;

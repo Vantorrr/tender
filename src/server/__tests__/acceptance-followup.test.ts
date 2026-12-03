@@ -2,6 +2,7 @@ import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
 import { isApprovalBanner } from "@/lib/estimate-noise";
 import { smetaDiscrepancies } from "@/lib/smeta-match";
+import { hashPassword, isStoredSecret } from "@/server/passwords";
 import { usersForSeed } from "@/server/seed-guard";
 import { parseContractRisksDetailed } from "@/server/contract-risk";
 import { buildAnalyticalNotePdf, buildSmetaExportXlsx, parseSmetaXlsx } from "@/server/export";
@@ -59,8 +60,11 @@ describe("acceptance follow-up", () => {
     expect(seeded.map((user) => user.email)).toEqual(["super@tenderkontur.ru"]);
     expect(seeded[0]?.password).toBe("Fresh-pass-1");
     expect(seeded[0]?.secretKey).toBe("fresh-key-1");
-    const stored = usersForSeed(users.map((user) => ({ ...user, password: "salt:hash" })), { nodeEnv: "production" });
-    expect(stored.map((user) => user.password)).toEqual(["salt:hash", "salt:hash", "salt:hash"]);
+    const storedHash = hashPassword("already-set");
+    const stored = usersForSeed(users.map((user) => ({ ...user, password: storedHash })), { nodeEnv: "production" });
+    expect(stored.map((user) => user.password)).toEqual([storedHash, storedHash, storedHash]);
+    expect(isStoredSecret("Fresh:pass-1")).toBe(false);
+    expect(isStoredSecret(hashPassword("Fresh:pass-1"))).toBe(true);
   });
 
   it("closes sessions when the password changes and leaves other users signed in", () => {

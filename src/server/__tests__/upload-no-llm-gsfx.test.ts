@@ -205,6 +205,20 @@ describe("upload AI stays off unless configured, and .gsfx stays one document", 
     expect((parent.extractionErrors ?? []).join(" ")).not.toMatch(/Thumbs|Data\.sign|gsfx|формат пока нельзя/i);
   });
 
+  it("does not treat a .gsfx named like an estimate as a parsed estimate", async () => {
+    const gsfx = await zipBytes([
+      { name: "Properties.txt", data: "Format=GrandSmeta" },
+      { name: "Data.xml", data: "<Document/>" },
+      { name: "Data.sign", data: "signed" },
+    ]);
+    const created = createManualProcurement("u-ruk", { title: "Смета контейнером", region: "Ямал" });
+    const response = await postFile(created.id, "Локальная смета.gsfx", gsfx, { category: "estimate" });
+    expect(response.status).toBe(200);
+    const document = readAppData().documents.find((item) => item.procurementId === created.id && item.fileName === "Локальная смета.gsfx");
+    expect(document?.category).toBe("other");
+    expect(document?.analyticalNote ?? "").toMatch(/файл не разобран, нужен экспорт в xlsx/i);
+  });
+
   it("isolates a hung file so the rest of the queue finishes", async () => {
     const started = Date.now();
     const result = await runUploadQueue(

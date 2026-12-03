@@ -114,7 +114,7 @@ import { parseContractRisks } from "@/server/contract-risk";
 import { smetaDiscrepancies } from "@/lib/smeta-match";
 import type { UploadAnalysis } from "@/server/grand-smeta";
 import { getDb, mutateAppData, readAppData, resetAppData } from "@/server/db";
-import { hashPassword } from "@/server/passwords";
+import { hashPassword, isStoredSecret } from "@/server/passwords";
 import { createSession, publicUser } from "@/server/auth";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -383,7 +383,7 @@ export function updateUser(
     delete nextPatch.createdAt;
     if (typeof nextPatch.password === "string" && nextPatch.password) {
       passwordChanged = true;
-      nextPatch.password = nextPatch.password.includes(":")
+      nextPatch.password = isStoredSecret(nextPatch.password)
         ? nextPatch.password
         : hashPassword(nextPatch.password);
     } else {
