@@ -34,7 +34,7 @@ import { recentPaymentId } from "@/lib/duplicate-click";
 import { supplyNeedKey } from "@/lib/supply-need";
 import { paymentAmountError, paymentTypeForSave } from "@/lib/money-payments";
 import { buildStagesFromEstimatePositions, calendarDurationDays, estimateStageBalance, GPR_DATES_MISSING, periodFromDocumentText } from "@/lib/estimate-stages";
-import { estimatePositionsLookBroken, isEstimateHourRow, isNumericUnit, isUnusableEstimateLine } from "@/lib/estimate-noise";
+import { estimatePositionsLookBroken, isEstimateHourRow, isNumericUnit, isUnusableEstimateLine, rowIsApprovalBanner } from "@/lib/estimate-noise";
 import {
   GPR_CREW_FROM_FILE4,
   GPR_DURATION_FROM_OUTPUT,
@@ -221,8 +221,15 @@ export function getBootstrap(user: User) {
       supplyRequests: (data.supplyRequests ?? []).filter((s) => s.orgId === orgId),
       suppliers: (data.suppliers ?? []).filter((s) => s.orgId === orgId),
       companyCards: (data.companyCards ?? []).filter((c) => c.orgId === orgId),
-      documents: data.documents.filter((d) => d.orgId === orgId),
-      calculations: data.calculations.filter((c) => c.orgId === orgId),
+      documents: data.documents.filter((d) => d.orgId === orgId).map((document) => (
+        document.estimatePositions
+          ? { ...document, estimatePositions: document.estimatePositions.filter((position) => !rowIsApprovalBanner(position)) }
+          : document
+      )),
+      calculations: data.calculations.filter((c) => c.orgId === orgId).map((calculation) => ({
+        ...calculation,
+        positions: calculation.positions.filter((position) => !rowIsApprovalBanner(position)),
+      })),
       schedules: data.schedules.filter((s) => s.orgId === orgId),
       moneyPlans: data.moneyPlans.filter((m) => m.orgId === orgId),
       risks: data.risks.filter((r) => r.orgId === orgId),
@@ -245,7 +252,10 @@ export function getBootstrap(user: User) {
           : [],
       smetaExchanges: data.smetaExchanges.filter(
         (s) => isSuper || (s.orgId ?? "org-alfa") === orgId
-      ),
+      ).map((exchange) => ({
+        ...exchange,
+        discrepancies: exchange.discrepancies.filter((row) => !rowIsApprovalBanner(row)),
+      })),
       directories: data.directories,
       roleHistory: data.roleHistory.filter((h) =>
         data.users.some(
@@ -834,9 +844,12 @@ export function updateCalculation(
     void _editorName;
     void _editedAt;
     if (Array.isArray(safe.positions)) {
-      safe.positions = safe.positions.map((next) =>
+      const edited = safe.positions.map((next) =>
         positionWithoutStaleQuote(item.positions.find((row) => row.id === next.id), next),
       );
+      const sent = new Set(edited.map((row) => row.id));
+      const hidden = item.positions.filter((row) => rowIsApprovalBanner(row) && !sent.has(row.id));
+      safe.positions = [...edited, ...hidden];
     }
     const entry = {
       id: `cl-${Date.now()}`,
@@ -1243,6 +1256,11 @@ export function updateDocument(
     void _o;
     void _i;
     void _path;
+    if (Array.isArray(safe.estimatePositions)) {
+      const sent = new Set(safe.estimatePositions.map((row) => row.id));
+      const hidden = (item.estimatePositions ?? []).filter((row) => rowIsApprovalBanner(row) && !sent.has(row.id));
+      safe.estimatePositions = [...safe.estimatePositions, ...hidden];
+    }
     const noteEdited =
       typeof safe.analyticalNote === "string" &&
       safe.analyticalNote !== item.analyticalNote;

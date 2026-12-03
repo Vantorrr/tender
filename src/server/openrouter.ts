@@ -1,3 +1,4 @@
+import { AI_UNAVAILABLE_MESSAGE } from "@/lib/ai-status";
 import { config } from "@/server/config";
 
 const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
@@ -14,12 +15,18 @@ export function modelConfigured() {
 export type LlmErrorClass =
   | "timeout"
   | "http_5xx"
-  | "http_4xx"
+  | "400"
+  | "401"
+  | "402"
+  | "403"
+  | "429"
   | "empty"
   | "invalid_json"
   | "not_configured"
   | "network"
   | "other";
+
+const FALLBACK_STATUSES: ReadonlySet<LlmErrorClass> = new Set(["400", "403"]);
 
 export type LlmCallTelemetry = {
   at: string;
@@ -228,10 +235,16 @@ async function requestCompletion(
     throw wrapped;
   }
   if (!response.ok) {
-    const detail = await response.text();
+    await response.arrayBuffer().catch(() => undefined);
+    const status = response.status;
+    const errorClass: LlmErrorClass = status >= 500
+      ? "http_5xx"
+      : status === 400 || status === 401 || status === 402 || status === 403 || status === 429
+        ? String(status) as LlmErrorClass
+        : "other";
     const wrapped = new OpenRouterCallError(
-      `Модель ответила ${response.status}: ${detail.slice(0, 240)}`,
-      response.status >= 500 ? "http_5xx" : "http_4xx"
+      status === 401 || status === 402 ? AI_UNAVAILABLE_MESSAGE : `Модель ответила ${status}`,
+      errorClass
     );
     if (wrapped.errorClass === "http_5xx" && options.allowRetry !== false && attempt < 1) {
       return requestCompletion(system, user, attempt + 1, options);
@@ -310,7 +323,12 @@ export async function completeJsonWithUsage(
     return { content: result.content, model: primary, ...sinkTotals(sink), sourceUrls: result.sourceUrls, elapsedMs: Date.now() - startedAt };
   } catch (error) {
     const errorClass = errorClassOf(error);
-    if (RETRYABLE.has(errorClass) && fallbackModel && fallbackModel !== primary) {
+    const tryFallback = (RETRYABLE.has(errorClass) || FALLBACK_STATUSES.has(errorClass))
+      && errorClass !== "401"
+      && errorClass !== "402"
+      && fallbackModel
+      && fallbackModel !== primary;
+    if (tryFallback) {
       try {
         const result = await requestCompletion(system, user, 0, { ...options, model: fallbackModel, sink, allowRetry: false });
         emit(fallbackModel, true, null, true);

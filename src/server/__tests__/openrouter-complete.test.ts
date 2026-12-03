@@ -148,18 +148,36 @@ describe("completeJson", () => {
     });
   });
 
-  it("does not call a fallback after a 4xx or when no fallback is configured", async () => {
-    const denied = vi.fn().mockResolvedValue(new Response("nope", { status: 401 }));
+  it("records 401 without a retry or a response body, and tries the fallback only on 400 and 403", async () => {
+    const infoLog = vi.spyOn(console, "info").mockImplementation(() => {});
+    const denied = vi.fn().mockResolvedValue(new Response("secret-body", { status: 401 }));
     vi.stubGlobal("fetch", denied);
-    vi.spyOn(console, "info").mockImplementation(() => {});
-    await expect(completeJson("system", "user")).rejects.toThrow(/401/);
+    await expect(completeJson("system", "user")).rejects.toThrow("ИИ-анализ недоступен: проверьте баланс/ключ OpenRouter");
     expect(denied).toHaveBeenCalledTimes(1);
+    const deniedLine = String(infoLog.mock.calls.at(-1)?.[0]);
+    expect(deniedLine).not.toContain("secret-body");
+    expect(deniedLine).not.toContain("test-key");
+    expect(JSON.parse(deniedLine.slice("[openrouter] ".length))).toMatchObject({ ok: false, errorClass: "401", fallback: false });
 
     configMock.openRouterFallbackModel = "openai/gpt-4o-mini";
-    const stillDenied = vi.fn().mockResolvedValue(new Response("nope", { status: 401 }));
-    vi.stubGlobal("fetch", stillDenied);
-    await expect(completeJson("system", "user")).rejects.toThrow(/401/);
-    expect(stillDenied).toHaveBeenCalledTimes(1);
+    const unpaid = vi.fn().mockResolvedValue(new Response("balance", { status: 402 }));
+    vi.stubGlobal("fetch", unpaid);
+    await expect(completeJson("system", "user")).rejects.toThrow("ИИ-анализ недоступен: проверьте баланс/ключ OpenRouter");
+    expect(unpaid).toHaveBeenCalledTimes(1);
+
+    const badRequest = vi.fn()
+      .mockResolvedValueOnce(new Response("bad", { status: 400 }))
+      .mockResolvedValueOnce(completion({ note: "после 400" }));
+    vi.stubGlobal("fetch", badRequest);
+    await expect(completeJson("system", "user")).resolves.toContain("после 400");
+    expect(JSON.parse(String(badRequest.mock.calls[1][1].body)).model).toBe("openai/gpt-4o-mini");
+
+    const forbidden = vi.fn()
+      .mockResolvedValueOnce(new Response("forbid", { status: 403 }))
+      .mockResolvedValueOnce(completion({ note: "после 403" }));
+    vi.stubGlobal("fetch", forbidden);
+    await expect(completeJson("system", "user")).resolves.toContain("после 403");
+    expect(forbidden).toHaveBeenCalledTimes(2);
 
     configMock.openRouterFallbackModel = "";
     const empty = vi.fn().mockImplementation(() => Promise.resolve(completion("", "length")));

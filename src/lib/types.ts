@@ -802,6 +802,8 @@ export interface RiskRemark {
   id: string;
   text: string;
   sourceExcerpt: string;
+  /** Clause number from the contract paragraph, when the paragraph is numbered. */
+  clause?: string;
   status: "otkryto" | "v_rabote" | "zakryto" | "prinyato";
   decision?: string;
   severity: "low" | "medium" | "high";

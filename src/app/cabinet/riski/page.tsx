@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
@@ -21,8 +21,9 @@ import type { RiskRemark } from "@/lib/types";
 import { useStore } from "@/lib/store";
 
 export default function RiskiPage() {
-  const { data, user, updateRisk, parseRiskContract } = useStore();
+  const { data, user, updateRisk, parseRiskContract, createDocumentUpload } = useStore();
   const [riskId, setRiskId] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const risks = user
     ? data.risks
@@ -50,6 +51,29 @@ export default function RiskiPage() {
         actions={
           risk ? (
             <>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".docx,.xlsx,.xlsm"
+                className="hidden"
+                onChange={async (event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (!file || !risk) return;
+                  try {
+                    await createDocumentUpload({
+                      procurementId: risk.procurementId,
+                      file,
+                      category: "contract",
+                      title: file.name,
+                    });
+                    const label = await parseRiskContract(risk.id);
+                    toast.success(label);
+                  } catch (error) {
+                    toast.error(error instanceof Error ? error.message : "Ошибка разбора");
+                  }
+                }}
+              />
               <Button
                 variant="outline"
                 onClick={async () => {
@@ -64,6 +88,9 @@ export default function RiskiPage() {
                 }}
               >
                 Разобрать договор
+              </Button>
+              <Button variant="ghost" onClick={() => fileRef.current?.click()}>
+                Загрузить другой файл
               </Button>
               <Button
                 onClick={async () => {
@@ -140,7 +167,7 @@ export default function RiskiPage() {
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
-                      <h3 className="font-semibold">{remark.text}</h3>
+                      <h3 className="font-semibold">{remark.clause ? `Пункт ${remark.clause}. ` : ""}{remark.text}</h3>
                       <p className="mt-1 rounded-md bg-[var(--tk-steel-50)] px-2 py-1 text-sm text-[var(--tk-ink-soft)]">
                         «{remark.sourceExcerpt}»
                       </p>

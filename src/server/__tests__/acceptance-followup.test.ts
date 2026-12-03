@@ -7,8 +7,10 @@ import { usersForSeed } from "@/server/seed-guard";
 import { parseContractRisksDetailed } from "@/server/contract-risk";
 import { buildAnalyticalNotePdf, buildSmetaExportXlsx, parseSmetaXlsx } from "@/server/export";
 import { createSession, getUserIdByToken } from "@/server/auth";
-import { updateUser } from "@/server/repo";
-import { ensureReady, readAppData } from "@/server/db";
+import { getBootstrap, updateCalculation, updateUser } from "@/server/repo";
+import { ensureReady, mutateAppData, readAppData } from "@/server/db";
+import fs from "node:fs";
+import path from "node:path";
 import type { User } from "@/lib/types";
 import "./setup";
 
@@ -96,6 +98,59 @@ describe("acceptance follow-up", () => {
     expect(joined).toMatch(/арбитражном суде/);
     expect(parsed.remarks.every((remark) => text.includes(remark.sourceExcerpt.slice(0, 24).trim()) || remark.sourceExcerpt.length > 10)).toBe(true);
     expect(parseContractRisksDetailed("Короткий текст.").remarks).toEqual([]);
+  });
+
+  it("hides a stored approval stamp on read and leaves the database row in place", () => {
+    ensureReady();
+    const documentId = readAppData().documents[0]?.id;
+    expect(documentId).toBeTruthy();
+    mutateAppData((data) => {
+      const document = data.documents.find((item) => item.id === documentId);
+      document!.estimatePositions = [
+        ...(document!.estimatePositions ?? []),
+        { id: "stamp", code: "УТВЕРЖДАЮ", name: "Генеральный директор", unit: "шт", quantity: 2026, rate: 0 },
+        { id: "kept", code: "ФЕР01-01-001", name: "Разработка грунта", unit: "м3", quantity: 2, rate: 1 },
+      ];
+      const exchange = data.smetaExchanges[0];
+      if (exchange) {
+        exchange.discrepancies = [
+          ...exchange.discrepancies,
+          { code: "СОГЛАСОВАНО", ours: 0, theirs: 1 },
+        ];
+      }
+      return data;
+    });
+    const actor = readAppData().users.find((user) => user.role === "rukovoditel");
+    const shown = getBootstrap(actor!).data;
+    const document = shown.documents.find((item) => item.id === documentId);
+    expect(document?.estimatePositions?.some((position) => position.code === "УТВЕРЖДАЮ")).toBe(false);
+    expect(document?.estimatePositions?.some((position) => position.code === "ФЕР01-01-001")).toBe(true);
+    expect(shown.smetaExchanges.some((exchange) => exchange.discrepancies.some((row) => row.code === "СОГЛАСОВАНО"))).toBe(false);
+    const stored = readAppData();
+    expect(stored.documents.find((item) => item.id === documentId)?.estimatePositions?.some((position) => position.code === "УТВЕРЖДАЮ")).toBe(true);
+    const calc = stored.calculations.find((item) => item.kind !== "customer_original" && !item.immutable);
+    expect(calc).toBeTruthy();
+    const stamp = { id: "stamp-calc", code: "УТВЕРЖДАЮ", name: "Генеральный директор", unit: "шт", quantity: 1, rate: 0 };
+    mutateAppData((data) => {
+      const row = data.calculations.find((item) => item.id === calc!.id);
+      row!.positions = [...row!.positions, stamp];
+      return data;
+    });
+    const visible = getBootstrap(actor!).data.calculations.find((item) => item.id === calc!.id)!;
+    expect(visible.positions.some((position) => position.code === "УТВЕРЖДАЮ")).toBe(false);
+    updateCalculation(actor!.id, calc!.id, {
+      positions: visible.positions.map((position) => position.id === visible.positions[0]?.id ? { ...position, quantity: position.quantity } : position),
+    });
+    const after = readAppData().calculations.find((item) => item.id === calc!.id);
+    expect(after?.positions.some((position) => position.id === "stamp-calc")).toBe(true);
+  });
+
+  it("does not pull the demo seed into the cabinet client", () => {
+    const store = fs.readFileSync(path.join(process.cwd(), "src/lib/store.tsx"), "utf8");
+    const instruction = fs.readFileSync(path.join(process.cwd(), "src/app/cabinet/instrukciya/page.tsx"), "utf8");
+    expect(store).not.toMatch(/createSeedData|Super123|TK-SUPER|Demo123/);
+    expect(store).toMatch(/emptyAppData/);
+    expect(instruction).not.toMatch(/Super123|TK-SUPER|Demo123/);
   });
 
   it("builds a PDF note that names the source file", async () => {

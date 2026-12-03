@@ -14,6 +14,8 @@ import type {
 } from "@/lib/types";
 import { parseDecimal } from "@/lib/calc-math";
 import {
+  isTableOfContentsLine,
+  looksLikeSectionHeading,
   parseContractRisksDetailed,
   RISK_HELPER_DISCLAIMER,
 } from "@/server/contract-risk";
@@ -42,6 +44,19 @@ export type DocxParse = {
   sourceVersion: string;
 };
 
+export type NumberedDocxParagraph = {
+  index: number;
+  text: string;
+  /** Restored from w:numPr, for example 12.3.1. */
+  clause: string | null;
+  ilvl: number | null;
+  /** Latest level-0 heading, the section title. */
+  section: string;
+  toc: boolean;
+  /** Paragraph style contains Comment, for example SL0CommentSimplawyer. */
+  comment: boolean;
+};
+
 function stripXml(raw: string): string {
   return raw
     .replace(/<w:tab\/>/g, "\t")
@@ -54,6 +69,179 @@ function stripXml(raw: string): string {
     .replace(/&apos;/g, "'")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function xmlAttr(block: string, tag: string, name = "val"): string | null {
+  const match = block.match(new RegExp(`<w:${tag}\\b[^>]*\\bw:${name}="([^"]*)"`, "u"));
+  return match?.[1] ?? null;
+}
+
+function decodeXml(value: string): string {
+  return value
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'");
+}
+
+type NumberLevel = { start: number; lvlText: string };
+
+function parseNumberingDefinitions(xml: string): Map<string, Map<number, NumberLevel>> {
+  const abstracts = new Map<string, Map<number, NumberLevel>>();
+  for (const block of xml.match(/<w:abstractNum\b[\s\S]*?<\/w:abstractNum>/g) ?? []) {
+    const id = xmlAttr(block, "abstractNum", "abstractNumId");
+    const levels = new Map<number, NumberLevel>();
+    for (const level of block.match(/<w:lvl\b[\s\S]*?<\/w:lvl>/g) ?? []) {
+      const ilvl = Number(xmlAttr(level, "lvl", "ilvl") ?? "0");
+      levels.set(ilvl, {
+        start: Number(xmlAttr(level, "start") ?? "1"),
+        lvlText: decodeXml(xmlAttr(level, "lvlText") ?? `%${ilvl + 1}`),
+      });
+    }
+    if (id) abstracts.set(id, levels);
+  }
+  const nums = new Map<string, Map<number, NumberLevel>>();
+  for (const block of xml.match(/<w:num\b[\s\S]*?<\/w:num>/g) ?? []) {
+    const numId = xmlAttr(block, "num", "numId");
+    const abstractId = xmlAttr(block, "abstractNumId");
+    const levels = new Map(abstracts.get(abstractId ?? "") ?? []);
+    for (const override of block.match(/<w:lvlOverride\b[\s\S]*?<\/w:lvlOverride>/g) ?? []) {
+      const ilvl = Number(xmlAttr(override, "lvlOverride", "ilvl") ?? "0");
+      const previous = levels.get(ilvl) ?? { start: 1, lvlText: `%${ilvl + 1}` };
+      const start = xmlAttr(override, "startOverride");
+      const lvlText = xmlAttr(override, "lvlText");
+      levels.set(ilvl, {
+        start: start ? Number(start) : previous.start,
+        lvlText: lvlText ? decodeXml(lvlText) : previous.lvlText,
+      });
+    }
+    if (numId && numId !== "0") nums.set(numId, levels);
+  }
+  return nums;
+}
+
+function formatClause(template: string, counts: number[]): string {
+  const formatted = template.replace(/%(\d+)/gu, (_match, level) => String(counts[Number(level) - 1] ?? 0));
+  return formatted.replace(/[.)\s]+$/u, "");
+}
+
+function paragraphRawText(block: string): string {
+  const parts: string[] = [];
+  for (const match of block.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\b[^>]*\/>/gu)) {
+    parts.push(match[0].startsWith("<w:tab") ? "\t" : decodeXml(match[1] ?? ""));
+  }
+  return parts.join("");
+}
+
+function paragraphLooksLikeToc(block: string, text: string): boolean {
+  if (/<w:pStyle\b[^>]*w:val="[^"]*TOC/iu.test(block)) return true;
+  if (/<w:instrText\b[^>]*>[^<]*\bTOC\b/iu.test(block)) return true;
+  if (isTableOfContentsLine(text)) return true;
+  const compact = text.replace(/\s+/gu, " ").trim();
+  const entry = compact.length > 0 && compact.length < 80 && !/[.!?]/u.test(compact);
+  if (!entry) return false;
+  if (/w:anchor="_Toc/iu.test(block)) return true;
+  return /\t\s*\d{1,4}\s*$/u.test(text);
+}
+
+type StyleNumbering = { ilvl: number; numId: string; basedOn?: string };
+
+function styleNumberingMap(xml: string): Map<string, StyleNumbering> {
+  const styles = new Map<string, StyleNumbering>();
+  for (const block of xml.match(/<w:style\b[\s\S]*?<\/w:style>/g) ?? []) {
+    const styleId = xmlAttr(block, "style", "styleId");
+    if (!styleId) continue;
+    const basedOn = xmlAttr(block, "basedOn");
+    const props = block.match(/<w:pPr\b[\s\S]*?<\/w:pPr>/u)?.[0] ?? "";
+    const numPr = props.match(/<w:numPr\b[\s\S]*?<\/w:numPr>/u)?.[0] ?? "";
+    const numId = numPr ? xmlAttr(numPr, "numId") : null;
+    styles.set(styleId, {
+      ilvl: Number(xmlAttr(numPr, "ilvl") ?? "0"),
+      numId: numId && numId !== "0" ? numId : "",
+      ...(basedOn ? { basedOn } : {}),
+    });
+  }
+  const resolved = new Map<string, { ilvl: number; numId: string }>();
+  const visit = (styleId: string, seen: Set<string>): { ilvl: number; numId: string } | null => {
+    if (resolved.has(styleId)) return resolved.get(styleId) ?? null;
+    if (seen.has(styleId)) return null;
+    seen.add(styleId);
+    const style = styles.get(styleId);
+    if (!style) return null;
+    if (style.numId) {
+      const found = { ilvl: style.ilvl, numId: style.numId };
+      resolved.set(styleId, found);
+      return found;
+    }
+    const parent = style.basedOn ? visit(style.basedOn, seen) : null;
+    if (parent) resolved.set(styleId, parent);
+    return parent;
+  };
+  for (const styleId of styles.keys()) visit(styleId, new Set());
+  return resolved;
+}
+
+/**
+ * Paragraphs with Word auto-numbering restored from numbering.xml.
+ * Table-of-contents lines are marked and left out of the clause text.
+ */
+export async function parseDocxNumberedParagraphs(buf: Buffer): Promise<NumberedDocxParagraph[] | null> {
+  try {
+    const zip = await JSZip.loadAsync(buf);
+    const docFile = zip.file("word/document.xml");
+    if (!docFile) return null;
+    const xml = await docFile.async("string");
+    const numberingXml = await zip.file("word/numbering.xml")?.async("string") ?? "";
+    const stylesXml = await zip.file("word/styles.xml")?.async("string") ?? "";
+    const definitions = parseNumberingDefinitions(numberingXml);
+    const styleNumbers = styleNumberingMap(stylesXml);
+    const counters = new Map<string, Array<number | undefined>>();
+    const blocks = xml.match(/<w:p[\s>][\s\S]*?<\/w:p>/g) ?? [];
+    const paragraphs: NumberedDocxParagraph[] = [];
+    let section = "";
+    for (const block of blocks) {
+      const props = block.match(/<w:pPr\b[\s\S]*?<\/w:pPr>/u)?.[0] ?? "";
+      const numPr = props.match(/<w:numPr\b[\s\S]*?<\/w:numPr>/u)?.[0] ?? "";
+      const styleId = xmlAttr(props, "pStyle");
+      const styleNum = !numPr && styleId ? styleNumbers.get(styleId) : undefined;
+      const ilvl = numPr ? Number(xmlAttr(numPr, "ilvl") ?? "0") : styleNum ? styleNum.ilvl : null;
+      const numId = numPr ? xmlAttr(numPr, "numId") : styleNum?.numId ?? null;
+      const comment = /comment/i.test(styleId ?? "");
+      const raw = paragraphRawText(block);
+      const text = raw.replace(/[ \t\r\n]+/gu, " ").trim();
+      const toc = !comment && paragraphLooksLikeToc(block, raw);
+      let clause: string | null = null;
+      if (!toc && numId && numId !== "0" && ilvl != null && definitions.has(numId)) {
+        const levels = definitions.get(numId)!;
+        const counts = counters.get(numId) ?? [];
+        const level = levels.get(ilvl) ?? { start: 1, lvlText: `%${ilvl + 1}` };
+        counts[ilvl] = (counts[ilvl] ?? level.start - 1) + 1;
+        for (let deeper = ilvl + 1; deeper < counts.length; deeper += 1) counts[deeper] = undefined;
+        for (let parent = 0; parent < ilvl; parent += 1) {
+          if (counts[parent] == null) counts[parent] = levels.get(parent)?.start ?? 1;
+        }
+        counters.set(numId, counts);
+        const formatted = formatClause(level.lvlText, counts.map((value, index) => value ?? levels.get(index)?.start ?? 1));
+        if (/^\d+(?:\.\d+)*$/u.test(formatted)) clause = formatted;
+      }
+      if (!text && !clause) continue;
+      const heading = !toc && !comment && Boolean(text) && (ilvl === 0 || ilvl == null) && looksLikeSectionHeading(text);
+      if (heading) section = text.replace(/^\d+(?:\.\d+)*[.)\s]*/u, "").trim() || text;
+      paragraphs.push({
+        index: paragraphs.length + 1,
+        text,
+        clause: toc || comment ? null : clause,
+        ilvl,
+        section: toc || comment ? "" : section,
+        toc,
+        comment,
+      });
+    }
+    return paragraphs;
+  } catch {
+    return null;
+  }
 }
 
 /** Extract ordered non-empty paragraphs from a DOCX buffer. */
