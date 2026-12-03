@@ -9,7 +9,7 @@
  * become days as ceil(hours / (N × 11 h × shifts)). A TZ window is still not sliced.
  */
 import { foldNormSearch } from "@/lib/client-norms";
-import { directoryCrew } from "@/lib/crew-benchmarks";
+import { directoryCrew, type CrewBenchmarkKey } from "@/lib/crew-benchmarks";
 import { collectionCrewKey, isDrillingCipher } from "@/lib/fsnb-collections";
 
 export const GPR_DURATION_FROM_OUTPUT =
@@ -299,27 +299,45 @@ function heuristicDaily(name: string, unit: string | null): { perDay: number; no
   return rules.find((rule) => rule.test.test(text)) ?? null;
 }
 
+/** Spoil banks and tampers are not the excavator link, even in collection 01. */
+function blocksEarthCrew(name: string): boolean {
+  return /трамбовк|уплотнение грунта|на отвале/u.test(name);
+}
+
+/** A chapter crew that names a different trade than the work title. */
+function cipherContradictsName(key: CrewBenchmarkKey, name: string): boolean {
+  if (/конструкция сварная|металлическ\p{L}*\s+конструкц/u.test(name) && key !== "weldedStructure") return true;
+  if (/очистка участка|уборка территор/u.test(name) && key !== "siteCleanup") return true;
+  if (/стен подвалов|подпорных стен/u.test(name) && key !== "monolithWall") return true;
+  if (key === "earth" && blocksEarthCrew(name)) return true;
+  if (key === "demolition" && !/демонтаж|покрыт/u.test(name)) return true;
+  if (key === "cable" && !/электро|кабел|заземл/u.test(name)) return true;
+  return false;
+}
+
 function directoryCrewForCustomerHours(name: string, code = ""): BenchmarkCrewLine[] {
-  const text = foldNormSearch(`${code} ${name}`);
-  const cipherCrew = collectionCrewKey(code);
+  const text = foldNormSearch(name);
   if (isDrillingWork(name, code)) return [];
-  if (/изоляц/.test(text) || cipherCrew === "insulation") return directoryCrew("insulation");
+  if (/изоляц/.test(text)) return directoryCrew("insulation");
   if (/трубопровод|монтаж труб|демонтаж труб|укладк\p{L}*\s+труб/u.test(text) || matchSiteWorkKind(name) === "pipe") return directoryCrew("pipe");
-  if (/заземл|кабел|электромонтаж/.test(text) || cipherCrew === "cable") return directoryCrew("cable");
+  if (/заземл|кабел|электромонтаж/.test(text)) return directoryCrew("cable");
   if (/сварк/.test(text) && !/труб/.test(text)) return directoryCrew("welding");
-  if (/благоустр|озелен|газон/.test(text) || cipherCrew === "landscape") return directoryCrew("landscape");
-  if (/отделк|штукатур|маляр|облицов/.test(text) || cipherCrew === "finishing") return directoryCrew("finishing");
-  if (/демонтаж/.test(text) || cipherCrew === "demolition") return directoryCrew("demolition");
+  if (/благоустр|озелен|газон/.test(text)) return directoryCrew("landscape");
+  if (/отделк|штукатур|маляр|облицов/.test(text)) return directoryCrew("finishing");
+  if (/демонтаж/.test(text)) return directoryCrew("demolition");
   const type = workTypeHint(name);
-  if (type === "earth" || type === "backfill" || cipherCrew === "earth") return directoryCrew("earth");
-  if (type === "concrete" || type === "rebar" || type === "formwork" || cipherCrew === "concrete" || cipherCrew === "painting") {
-    return directoryCrew(cipherCrew === "painting" ? "painting" : "concrete");
-  }
+  if ((type === "earth" || type === "backfill") && !blocksEarthCrew(text)) return directoryCrew("earth");
+  if (blocksEarthCrew(text)) return [];
+  if (type === "concrete" || type === "rebar" || type === "formwork") return directoryCrew("concrete");
   if (type === "install") return directoryCrew("install");
   if (/фундамент/.test(text)) return directoryCrew("foundation");
   if (type === "piles" && /щебен|пес(?:ок|к)|геомат|основан/.test(text)) return directoryCrew("earth");
-  if (cipherCrew) return directoryCrew(cipherCrew);
-  return enirCrewMatch(name)?.crew ?? [];
+  const enir = enirCrewMatch(name);
+  if (enir) return enir.crew;
+  if (isCrewExcluded(text)) return [];
+  const cipherCrew = collectionCrewKey(code);
+  if (!cipherCrew || cipherContradictsName(cipherCrew, text)) return [];
+  return directoryCrew(cipherCrew);
 }
 
 function isDrillingWork(name: string, code = ""): boolean {

@@ -801,6 +801,47 @@ describe("commercial package duration", () => {
     expect(normOnly("Демонтаж металлических конструкций").note).toMatch(/Нужна бригада/);
     expect(normOnly("Конструкция сварная").durationDays).toBe(Math.ceil(66 / (4 * 11 * 2)));
     expect(normOnly("Конструкция сварная").note).toMatch(/Е5-1-6/);
+    const withCode = (workName: string, workCode: string) => planCommercialStage({
+      workName,
+      workCode,
+      unit: "м3",
+      volume: 10,
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      customerHours: { labor: 66, machine: 0 },
+      lookups: [],
+      gesnHoursHint: null,
+    });
+    const tamper = withCode("Уплотнение грунта пневматическими трамбовками, группа грунтов: 3, 4", "ФЕР01-02-001");
+    expect(tamper.durationDays).toBeNull();
+    expect(tamper.note).toMatch(/Нужна бригада/);
+    expect(tamper.benchmarkCrew.some((line) => line.role.includes("экскаватор"))).toBe(false);
+    const spoil = withCode("Работа на отвале", "ФЕР01-01-001");
+    expect(spoil.durationDays).toBeNull();
+    expect(spoil.note).toMatch(/Нужна бригада/);
+    expect(withCode("Разработка грунта экскаватором в отвал", "ФЕР01-01-001").benchmarkCrew.find((line) => line.role === "Машинист экскаватора")?.count).toBe(2);
+    const cleanup = withCode("Очистка участка от мусора", "ФЕР01-01-001");
+    expect(cleanup.durationDays).toBe(Math.ceil(66 / (1 * 11 * 2)));
+    expect(cleanup.note).toMatch(/Е20-1-255/);
+    const walls = withCode("Устройство стен подвалов и подпорных стен железобетонных высотой: до 3 м", "ФЕР06-01-001");
+    expect(walls.durationDays).toBe(Math.ceil(66 / (2 * 11 * 2)));
+    expect(walls.note).toMatch(/Е4-1-49/);
+    expect(walls.benchmarkCrew.some((line) => line.role === "Бетонщики")).toBe(false);
+    const welded = withCode("Конструкция сварная", "ГЭСНм08-03-001");
+    expect(welded.durationDays).toBe(Math.ceil(66 / (4 * 11 * 2)));
+    expect(welded.note).toMatch(/Е5-1-6/);
+    expect(welded.benchmarkCrew.some((line) => line.role.includes("Электро"))).toBe(false);
+    for (const [name, code] of [
+      ["Сверление отверстий в железобетоне под анкеры", "ФЕР46-01-001"],
+      ["Разъединители 10 кВ", "ГЭСНм08-01-001"],
+      ["Гаражи, контейнерные здания", "ФЕР46-02-001"],
+    ] as const) {
+      const planned = withCode(name, code);
+      expect(planned.durationDays, name).toBeNull();
+      expect(planned.note, name).toMatch(/Нужна бригада/);
+    }
+    expect(withCode("Работа без узнаваемого названия", "ФЕР15-01-001").benchmarkCrew.find((line) => line.role === "Отделочники")?.count).toBe(4);
+    expect(withCode("Работа без узнаваемого названия", "ГЭСН26-01-001").benchmarkCrew.find((line) => line.role === "Изолировщики")?.count).toBe(4);
   });
 });
 
