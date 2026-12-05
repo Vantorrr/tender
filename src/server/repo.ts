@@ -878,6 +878,10 @@ export function updateCalculation(
           }
         : c
     );
+    if (Array.isArray(safe.positions)) {
+      const saved = data.calculations.find((row) => row.id === id);
+      if (saved && saved.kind !== "customer_original") saved.workQuote = quoteForCalculation(data, saved);
+    }
     audit(data, actorId, "update", "calculation", id, "Обновление расчёта");
     return data;
   });
@@ -3199,6 +3203,54 @@ function mergeEstimateRowsIntoDraft(
   ];
 }
 
+function quoteForCalculation(data: AppData, draft: Calculation) {
+  const customerRateById = new Map<string, number>();
+  for (const document of data.documents) {
+    if (document.procurementId !== draft.procurementId) continue;
+    for (const position of document.estimatePositions ?? []) {
+      if (typeof position.rate === "number" && position.rate > 0) customerRateById.set(position.id, position.rate);
+    }
+  }
+  return buildWorkQuote(
+    draft.positions.map((position) => ({
+      ...position,
+      customerRate: customerRateById.get(position.sourcePositionId ?? "")
+        ?? customerRateById.get(position.id.replace(/^draft-/, ""))
+        ?? 0,
+    })),
+    { personHourRate: draft.resourceScheduleParams?.personHourRate ?? 0 },
+  );
+}
+
+function syncMoneyFromStages(
+  data: AppData,
+  actor: ReturnType<typeof actorUser>,
+  procurement: { id: string; moneyId?: string; calculationId?: string; planFactId?: string },
+  stages: GprStage[],
+  now: string,
+) {
+  if (!userHasSection(actor, "dengi")) return;
+  if (!procurement.moneyId) return;
+  const plan = data.moneyPlans.find((item) => item.id === procurement.moneyId);
+  if (!plan) return;
+  const quote = data.calculations.find((item) => item.id === procurement.calculationId && item.kind !== "customer_original");
+  if (quote) quote.workQuote = quoteForCalculation(data, quote);
+  const contractText = data.documents
+    .filter((document) => document.procurementId === procurement.id)
+    .map((document) => [document.analyticalNote, uploadedDocumentText(document.fileName, document.storedPath)].join("\n"))
+    .join("\n");
+  const fact = data.planFacts.find((item) => item.id === procurement.planFactId);
+  plan.payments = planCashEvents({
+    stages,
+    personHourRate: quote?.resourceScheduleParams?.personHourRate ?? 0,
+    contractText,
+    quoteTotal: (quote?.workQuote?.lines ?? []).reduce((sum, line) => sum + (line.amount ?? 0), 0),
+    production: (fact?.entries ?? []).map((entry) => ({ workName: entry.workName, fact: entry.fact, plan: entry.plan })),
+    manual: plan.payments,
+  });
+  plan.updatedAt = now;
+}
+
 /**
  * «Отправить в расчёт»: resource draft only. The schedule is a separate action.
  */
@@ -3234,27 +3286,7 @@ export function createProcurementSchedule(
         }))
       : [];
     const nextStages = packed.length ? packed : derived;
-    const syncCash = (stages: GprStage[]) => {
-      if (!userHasSection(actor, "dengi")) return;
-      if (!procurement.moneyId) return;
-      const plan = data.moneyPlans.find((item) => item.id === procurement.moneyId);
-      if (!plan) return;
-      const quote = data.calculations.find((item) => item.id === procurement.calculationId);
-      const contractText = data.documents
-        .filter((document) => document.procurementId === procurement.id)
-        .map((document) => [document.analyticalNote, uploadedDocumentText(document.fileName, document.storedPath)].join("\n"))
-        .join("\n");
-      const fact = data.planFacts.find((item) => item.id === procurement.planFactId);
-      plan.payments = planCashEvents({
-        stages,
-        personHourRate: quote?.resourceScheduleParams?.personHourRate ?? 0,
-        contractText,
-        quoteTotal: (quote?.workQuote?.lines ?? []).reduce((sum, line) => sum + (line.amount ?? 0), 0),
-        production: (fact?.entries ?? []).map((entry) => ({ workName: entry.workName, fact: entry.fact, plan: entry.plan })),
-        manual: plan.payments,
-      });
-      plan.updatedAt = now;
-    };
+    const syncCash = (stages: GprStage[]) => syncMoneyFromStages(data, actor, procurement, stages, now);
     const stageNotes = (stages: GprStage[]) => packed.length
       ? [
           "График укрупнён по видам работ: подготовка → земляные → основания → конструкции → покрытия → благоустройство.",
@@ -3439,7 +3471,8 @@ export function recalculateGprSchedule(actorId: string, scheduleId: string) {
     schedule.scheduleLogic = "sections-fs-crew";
     schedule.updatedAt = now;
     schedule.version = (schedule.version ?? 1) + 1;
-    audit(data, actorId, "update", "gpr", scheduleId, "Пересчёт ГПР по связям и бригаде. Деньги расчёта не менялись");
+    if (procurement) syncMoneyFromStages(data, actor, procurement, schedule.stages, now);
+    audit(data, actorId, "update", "gpr", scheduleId, "Пересчёт ГПР по связям и бригаде. Себестоимость расчёта не менялась");
     return data;
   });
   return readAppData();
@@ -4055,19 +4088,7 @@ export function sendProcurementToCalculation(
 
     const draftCalc = draftId ? data.calculations.find((item) => item.id === draftId) : undefined;
     if (draftCalc && draftCalc.kind !== "customer_original") {
-      const customerRateById = new Map<string, number>();
-      for (const { position } of allEstimatePositions) {
-        if (typeof position.rate === "number" && position.rate > 0) customerRateById.set(position.id, position.rate);
-      }
-      draftCalc.workQuote = buildWorkQuote(
-        draftCalc.positions.map((position) => ({
-          ...position,
-          customerRate: customerRateById.get(position.sourcePositionId ?? "")
-            ?? customerRateById.get(position.id.replace(/^draft-/, ""))
-            ?? 0,
-        })),
-        { personHourRate: draftCalc.resourceScheduleParams?.personHourRate ?? 0 },
-      );
+      draftCalc.workQuote = quoteForCalculation(data, draftCalc);
     }
 
     audit(

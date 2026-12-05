@@ -113,9 +113,13 @@ function rowHours(row: SourceRow): number {
 }
 
 function hoursForWork(row: SourceRow, all: SourceRow[]): number {
+  const own = rowHours(row);
+  if (own > 0) return own;
   const name = (row.sourceWorkName || row.name).trim();
-  const children = all.filter((other) => other.id !== row.id && (other.sourceWorkName || "").trim() === name);
-  return rowHours(row) + children.reduce((sum, other) => sum + rowHours(other), 0);
+  if (!name) return 0;
+  return all
+    .filter((other) => other.id !== row.id && !other.isWorkItem && (other.sourceWorkName || "").trim() === name)
+    .reduce((sum, other) => sum + rowHours(other), 0);
 }
 
 function memberAmount(row: SourceRow, personHourRate: number, hours: number): { origin: CostOrigin; amount: number } | null {
@@ -378,7 +382,7 @@ export function purchaseMaterials(input: {
   positions?: SourceRow[];
 }): PurchaseMaterial[] {
   const merged = new Map<string, PurchaseMaterial>();
-  const onStage = new Set<string>();
+  const linked = new Set<string>();
   const keyOf = (name: string, unit: string) => `${name.trim().toLocaleLowerCase("ru-RU")}|${unit.trim().toLocaleLowerCase("ru-RU")}`;
   const add = (name: string, unit: string, quantity: number, needBy: string | null, stageName: string) => {
     if (!name.trim() || !(quantity > 0)) return;
@@ -396,13 +400,13 @@ export function purchaseMaterials(input: {
     for (const resource of stage.resources ?? []) {
       if (resource.kind !== "material") continue;
       if (isPriceListLine(resource.name) || isReturnLine(resource.name) || isPlaceholderResource(resource.name)) continue;
-      onStage.add(keyOf(resource.name, resource.unit));
+      if (resource.sourceKey) linked.add(resource.sourceKey);
       add(resource.name, resource.unit, resource.quantity, stage.start || null, stage.name);
     }
   }
   for (const row of input.positions ?? []) {
     if (row.resourceKind !== "material" || row.isWorkItem) continue;
-    if (onStage.has(keyOf(row.name, row.unit))) continue;
+    if (linked.has(row.id) || (row.sourcePositionId != null && linked.has(row.sourcePositionId))) continue;
     add(row.name, row.unit, row.quantity, null, row.sourceWorkName || row.sourceSectionName || "");
   }
   return [...merged.values()];
@@ -417,8 +421,21 @@ function dateParts(iso: string): { week: number; month: number } {
   return { week, month };
 }
 
+function resourceSpend(resource: NonNullable<GprStage["resources"]>[number], personHourRate: number): { amount: number; note: string } | null {
+  if (isPlaceholderResource(resource.name) || isPriceListLine(resource.name) || isReturnLine(resource.name)) return null;
+  if (resource.kind === "labor" && !hourUnit(resource.unit)) return null;
+  if (!(resource.quantity > 0)) return null;
+  if (resource.rate != null && resource.rate > 0) {
+    return { amount: roundMoney(resource.quantity * resource.rate), note: "план ГПР · ставка ресурса" };
+  }
+  if (resource.kind === "labor" && hourUnit(resource.unit) && personHourRate > 0) {
+    return { amount: roundMoney(resource.quantity * personHourRate), note: "план ГПР · общестрой норма, чел.-ч" };
+  }
+  return null;
+}
+
 export function planCashEvents(input: {
-  stages: Array<Pick<GprStage, "id" | "name" | "start" | "resources" | "planVolume">>;
+  stages: Array<Pick<GprStage, "id" | "name" | "start" | "resources" | "planVolume" | "laborHours">>;
   personHourRate?: number;
   contractText?: string;
   quoteTotal?: number;
@@ -430,38 +447,64 @@ export function planCashEvents(input: {
   const personHourRate = input.personHourRate ?? 0;
   input.stages.forEach((stage, stageIndex) => {
     const date = stage.start || new Date().toISOString().slice(0, 10);
+    const parts = dateParts(date);
+    const lines: Array<{ id: string; name: string; amount: number; note: string }> = [];
+    let pricedHourLabor = false;
     for (const resource of stage.resources ?? []) {
-      if (isPlaceholderResource(resource.name) || isPriceListLine(resource.name) || isReturnLine(resource.name)) continue;
-      if (resource.kind === "labor" && !hourUnit(resource.unit)) continue;
-      if (!(resource.quantity > 0)) continue;
-      let amount: number | null = null;
-      let note = "план ГПР";
-      if (resource.rate != null && resource.rate > 0) {
-        amount = roundMoney(resource.quantity * resource.rate);
-        note = "план ГПР · ставка ресурса";
-      } else if (resource.kind === "labor" && hourUnit(resource.unit) && personHourRate > 0) {
-        amount = roundMoney(resource.quantity * personHourRate);
-        note = "план ГПР · общестрой норма, чел.-ч";
+      const spend = resourceSpend(resource, personHourRate);
+      if (!spend) continue;
+      if (resource.kind === "labor" && hourUnit(resource.unit)) pricedHourLabor = true;
+      lines.push({ id: resource.id, name: resource.name, amount: spend.amount, note: spend.note });
+    }
+    if (!pricedHourLabor && (stage.laborHours ?? 0) > 0 && personHourRate > 0) {
+      lines.push({
+        id: `labor-${stage.id}`,
+        name: "Труд",
+        amount: roundMoney((stage.laborHours ?? 0) * personHourRate),
+        note: "план ГПР · общестрой норма, чел.-ч",
+      });
+    }
+    const stageCost = lines.reduce((sum, line) => sum + line.amount, 0);
+    const factEntry = (input.production ?? []).find((entry) => entry.fact > 0 && entry.workName.trim() === stage.name.trim());
+    const ratio = factEntry && factEntry.plan > 0 ? factEntry.fact / factEntry.plan : 0;
+    const factAmount = ratio > 0 ? roundMoney(stageCost * ratio) : 0;
+    const planLeft = ratio > 0 ? roundMoney(Math.max(0, stageCost - factAmount)) : stageCost;
+    const scale = stageCost > 0 && ratio > 0 ? planLeft / stageCost : 1;
+    if (scale > 0) {
+      for (const line of lines) {
+        const amount = ratio > 0 ? roundMoney(line.amount * scale) : line.amount;
+        if (!(amount > 0)) continue;
+        auto.push({
+          id: `pay-gpr-${stageIndex}-${line.id}`,
+          type: "spisanie",
+          title: `Расход: ${line.name}`,
+          amount,
+          date,
+          week: parts.week,
+          month: parts.month,
+          note: `${line.note} · ${stage.name}`,
+          origin: "gpr",
+        });
       }
-      if (amount == null || !(amount > 0)) continue;
-      const parts = dateParts(date);
+    }
+    if (factAmount > 0 && factEntry) {
       auto.push({
-        id: `pay-gpr-${stageIndex}-${resource.id}`,
+        id: `pay-fact-${stageIndex}`,
         type: "spisanie",
-        title: `Расход: ${resource.name}`,
-        amount,
+        title: `Факт: ${factEntry.workName}`,
+        amount: factAmount,
         date,
         week: parts.week,
         month: parts.month,
-        note: `${note} · ${stage.name}`,
-        origin: "gpr",
+        note: "факт с площадки · доля плана, прейскурант и возврат не входят",
+        origin: "production",
       });
     }
   });
-  const advance = /аванс\p{L}*[^\d%]{0,24}(\d+(?:[.,]\d+)?)\s*%/iu.exec(input.contractText ?? "");
+  const advance = /аванс[\s\S]{0,80}?(\d+(?:[.,]\d+)?)\s*%/iu.exec(input.contractText ?? "");
   const percent = advance ? Number(advance[1]!.replace(",", ".")) : 0;
   const total = input.quoteTotal ?? 0;
-  if (percent > 0 && total > 0) {
+  if (percent > 0 && percent <= 100 && total > 0) {
     const date = input.stages.find((stage) => stage.start)?.start || new Date().toISOString().slice(0, 10);
     const parts = dateParts(date);
     auto.push({
@@ -476,27 +519,5 @@ export function planCashEvents(input: {
       origin: "contract",
     });
   }
-  (input.production ?? []).forEach((entry, index) => {
-    if (!(entry.fact > 0)) return;
-    const stage = input.stages.find((item) => item.name.trim() === entry.workName.trim() || (item.planVolume ?? 0) > 0 && item.name.includes(entry.workName));
-    const rated = stage?.resources?.find((resource) => resource.rate != null && resource.rate > 0 && resource.quantity > 0);
-    if (!rated?.rate) return;
-    const unit = entry.plan > 0 ? rated.rate * (rated.quantity / entry.plan) : rated.rate;
-    const amount = roundMoney(entry.fact * unit);
-    if (!(amount > 0)) return;
-    const date = stage?.start || new Date().toISOString().slice(0, 10);
-    const parts = dateParts(date);
-    auto.push({
-      id: `pay-fact-${index}`,
-      type: "spisanie",
-      title: `Факт: ${entry.workName}`,
-      amount,
-      date,
-      week: parts.week,
-      month: parts.month,
-      note: "факт с площадки",
-      origin: "production",
-    });
-  });
   return [...auto, ...manual];
 }

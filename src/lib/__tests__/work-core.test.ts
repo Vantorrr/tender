@@ -104,10 +104,36 @@ describe("work core", () => {
       production: [{ workName: "Земляные работы", fact: 2, plan: 5 }],
       manual: [{ id: "hand", type: "spisanie", title: "Корректировка", amount: 100, date: "2026-12-06", week: 1, month: 12, origin: "manual" }],
     });
-    expect(payments.find((row) => row.title.startsWith("Расход: Бульдозер"))).toMatchObject({ amount: 15000, date: "2026-12-04", origin: "gpr" });
+    expect(payments.find((row) => row.title.startsWith("Расход: Бульдозер"))).toMatchObject({ amount: 9000, date: "2026-12-04", origin: "gpr" });
     expect(payments.some((row) => /Прейскурант/.test(row.title))).toBe(false);
     expect(payments.find((row) => row.origin === "contract")).toMatchObject({ type: "avans", amount: 3000 });
-    expect(payments.find((row) => row.origin === "production")?.title).toBe("Факт: Земляные работы");
+    expect(payments.find((row) => row.origin === "production")).toMatchObject({ title: "Факт: Земляные работы", amount: 6000 });
     expect(payments.find((row) => row.id === "hand")?.amount).toBe(100);
+
+    const withDays = planCashEvents({
+      stages: [{ id: "a", name: "Работы", start: "2026-12-04", laborHours: 10, resources: [] }],
+      personHourRate: 100,
+      contractText: "Подрядчику выплачивается аванс в течение 10 дней в размере 20%.",
+      quoteTotal: 1000,
+    });
+    expect(withDays.find((row) => row.origin === "contract")).toMatchObject({ amount: 200 });
+    expect(withDays.find((row) => row.title === "Расход: Труд")).toMatchObject({ amount: 1000, origin: "gpr" });
+  });
+
+  it("does not price the same labor hours twice and keeps a second purchase of the same material", () => {
+    const quote = buildWorkQuote([
+      { id: "w", code: "ФЕР", name: "Планировка площадки", unit: "м2", quantity: 10, rate: 0, isWorkItem: true, laborHours: 80, sourceWorkName: "Планировка площадки" },
+      { id: "h", code: "ЗТ", name: "Затраты труда рабочих", unit: "чел.-ч", quantity: 80, rate: 0, laborHours: 80, resourceKind: "labor", sourceWorkName: "Планировка площадки" },
+    ], { personHourRate: 10 });
+    expect(quote.lines[0]?.amount).toBe(800);
+
+    const bought = purchaseMaterials({
+      stages: [{ name: "Земляные работы", start: "2026-12-04", resources: [{ id: "r1", sourceKey: "paint-a", kind: "material", name: "Краска", unit: "кг", quantity: 40 }] }],
+      positions: [
+        { id: "paint-a", code: "М", name: "Краска", unit: "кг", quantity: 40, rate: 0, resourceKind: "material" },
+        { id: "paint-b", code: "М", name: "Краска", unit: "кг", quantity: 15, rate: 0, resourceKind: "material", sourceWorkName: "Отделка" },
+      ],
+    });
+    expect(bought.find((row) => row.name === "Краска")?.quantity).toBe(55);
   });
 });

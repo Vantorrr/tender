@@ -348,7 +348,7 @@ export default function GprDetailPage() {
                     method: "PATCH",
                     body: JSON.stringify({ id: schedule.id, action: "recalculateSchedule" }),
                   }).then(() => refresh())
-                    .then(() => toast.success("ГПР пересчитан. Деньги расчёта не менялись"))
+                    .then(() => toast.success("ГПР пересчитан. Себестоимость не менялась, план расходов обновлён по графику"))
                     .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Не удалось пересчитать ГПР"));
                 }}
               >
