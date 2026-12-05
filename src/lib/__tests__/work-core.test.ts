@@ -349,5 +349,35 @@ describe("work core", () => {
       { id: "cable", costRole: "customer_source", code: "ФЕР-КАБ", name: "Прокладка кабеля", unit: "м", quantity: 600, rate: 1000, rateMissing: false, isWorkItem: true, sourceSectionName: "Сети" },
     ], 100);
     expect(customerPrice).toEqual({ hours: 0, amount: 0 });
+
+    const sameName = (id: string) => ({
+      id,
+      costRole: "customer_source" as const,
+      code: "15-04-007-01",
+      name: "Окраска стен",
+      unit: "100 м2",
+      quantity: 1,
+      rate: 0,
+      rateMissing: false,
+      isWorkItem: true,
+      sourceWorkName: "Окраска стен",
+      sourceSectionName: "Раздел",
+    });
+    const repeated = customerWorkNormLabor([
+      sameName("a"),
+      sameName("b"),
+      { id: "zt1", code: "ЗТ", name: "Затраты труда", unit: "чел.-ч", quantity: 40, rate: 0, rateMissing: true, isWorkItem: false, laborHours: 40, sourceWorkName: "Окраска стен" },
+      { id: "zt2", code: "ЗТ", name: "Затраты труда машинистов", unit: "чел.-ч", quantity: 15, rate: 0, rateMissing: true, isWorkItem: false, laborHours: 15, sourceWorkName: "Окраска стен" },
+    ], 100);
+    expect(repeated).toEqual({ hours: 55, amount: 5500 });
+
+    const directoryWithoutTariff = customerWorkNormLabor([
+      { id: "door", costRole: "customer_source", code: "10-01-047-01", name: "Установка дверей", unit: "100 м2", quantity: 2, rate: 500, rateMissing: false, rateBasis: "directory", isWorkItem: true, laborHours: 80, sourceSectionName: "Раздел" },
+    ], 0);
+    expect(directoryWithoutTariff).toEqual({ hours: 0, amount: 1000 });
+    const hoursWithoutTariff = customerWorkNormLabor([
+      { id: "floor", costRole: "customer_source", code: "11-01-015-01", name: "Устройство полов", unit: "100 м2", quantity: 2, rate: 0, rateMissing: false, isWorkItem: true, laborHours: 10, sourceSectionName: "Раздел" },
+    ], 0);
+    expect(hoursWithoutTariff).toEqual({ hours: 0, amount: 0 });
   });
 });

@@ -241,15 +241,35 @@ function personHours(row: Pick<NormLaborRow, "laborHours" | "unit" | "quantity">
   return 0;
 }
 
-/** The work's own hours, or the чел.-ч rows nested under the same work name. */
-function statedWorkHours(row: NormLaborRow, rows: NormLaborRow[]): number {
+/**
+ * The work's own hours, or the чел.-ч rows nested under the same work name.
+ * A nested row is claimed once: repeated estimate names must not add that pool again,
+ * and a later row with the same name must not also take the chapter norm.
+ */
+function statedWorkHours(
+  row: NormLaborRow,
+  rows: NormLaborRow[],
+  claimed: Set<string>,
+): { hours: number; poolAlreadyUsed: boolean } {
   const own = personHours(row);
-  if (own > 0) return own;
+  if (own > 0) return { hours: own, poolAlreadyUsed: false };
   const name = (row.sourceWorkName || row.name).trim();
-  if (!name) return 0;
-  return rows
-    .filter((other) => other.id !== row.id && !other.isWorkItem && (other.sourceWorkName || "").trim() === name)
-    .reduce((sum, other) => sum + personHours(other), 0);
+  if (!name) return { hours: 0, poolAlreadyUsed: false };
+  let hours = 0;
+  let sawClaimed = false;
+  for (const other of rows) {
+    if (other.id === row.id || other.isWorkItem) continue;
+    if ((other.sourceWorkName || "").trim() !== name) continue;
+    const part = personHours(other);
+    if (!(part > 0)) continue;
+    if (claimed.has(other.id)) {
+      sawClaimed = true;
+      continue;
+    }
+    claimed.add(other.id);
+    hours += part;
+  }
+  return { hours, poolAlreadyUsed: hours === 0 && sawClaimed };
 }
 
 function ownWorkAmount(row: NormLaborRow): number {
@@ -268,31 +288,37 @@ export function customerWorkNormLabor(
   rows: NormLaborRow[],
   personHourRate: number,
 ): { hours: number; amount: number } {
-  if (!(personHourRate > 0)) return { hours: 0, amount: 0 };
+  const tariff = personHourRate > 0 ? personHourRate : 0;
+  const claimed = new Set<string>();
   let hours = 0;
   let amount = 0;
   for (const row of rows) {
     if (row.costRole !== "customer_source" || !row.isWorkItem) continue;
     const kind = matchSiteWorkKind(row.name);
     if (kind === "drilling" || kind === "pipe") continue;
+    // A directory amount does not depend on the personnel tariff.
     const priced = row.rateBasis ? ownWorkAmount(row) : 0;
     if (priced > 0) {
       amount += priced;
       continue;
     }
-    const stated = statedWorkHours(row, rows);
-    if (stated > 0) {
-      hours += stated;
-      amount += roundMoney(stated * personHourRate);
+    const stated = statedWorkHours(row, rows, claimed);
+    if (stated.hours > 0) {
+      if (tariff > 0) {
+        hours += stated.hours;
+        amount += roundMoney(stated.hours * tariff);
+      }
       continue;
     }
+    if (stated.poolAlreadyUsed) continue;
+    if (!(tariff > 0)) continue;
     // A customer price on the line stays in the reference reprice. Chapter hours
     // must not replace it or the screen stops showing that reprice.
     if (row.rate > 0) continue;
     const norm = aggregateLaborHours(row.name, row.sourceSectionName ?? "", row.unit, row.quantity, row.code);
     if (norm > 0) {
       hours += norm;
-      amount += roundMoney(norm * personHourRate);
+      amount += roundMoney(norm * tariff);
     }
   }
   return { hours: roundMoney(hours), amount: roundMoney(amount) };
