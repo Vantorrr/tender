@@ -122,6 +122,7 @@ import { economicsFromVolumes } from "@/lib/economics-from-rates";
 import { ensureStageResources } from "@/lib/gpr-resources";
 import {
   buildWorkQuote,
+  customerWorkNormLabor,
   isNormativeSchedule,
   isPriceListLine,
   packageLooseWorks,
@@ -3467,7 +3468,7 @@ export function recalculateGprSchedule(actorId: string, scheduleId: string) {
     const hints = procurement ? normHoursFromProcurementFiles(data, procurement.id, draft?.positions ?? []) : [];
     const derived = draft ? buildDraftStagesFromEstimate(draft.positions ?? [], now, period ?? null, calendar, hints) : [];
     const anchor = (period && "start" in period ? period.start : null) ?? schedule.deadline?.start ?? now.slice(0, 10);
-    const fresh = derived.length && !isNormativeSchedule(derived)
+    const fresh = derived.length && !isNormativeSchedule(derived, { undatedLaborHours: false })
       ? packageLooseWorks({
           positions: draft?.positions ?? [],
           anchor,
@@ -4754,6 +4755,31 @@ function volumeNameKey(name: string): string {
   return name.trim().toLocaleLowerCase("ru-RU").replace(/ё/g, "е");
 }
 
+/** Unrated materials stay flagged. Work labor from the chapter norm still enters C0. */
+function foldCustomerWorkNormIntoSummary(item: Calculation) {
+  const summary = item.costSummary;
+  const slices = summary?.resourceSlices;
+  const params = item.resourceScheduleParams;
+  if (!summary || !slices || !params || (slices.labor ?? 0) > 0) return;
+  const norm = customerWorkNormLabor(item.positions, params.personHourRate ?? 0);
+  if (!(norm.amount > 0)) return;
+  const overhead = Math.round(norm.amount * (params.overheadRate ?? 0) * 100) / 100;
+  const added = Math.round((norm.amount + overhead) * 100) / 100;
+  const profit = Math.round(added * (params.profitMarkupOnCostWithOh ?? 0) * 100) / 100;
+  slices.labor = Math.round(((slices.labor ?? 0) + norm.amount) * 100) / 100;
+  slices.direct = Math.round(((slices.direct ?? 0) + norm.amount) * 100) / 100;
+  slices.overhead = Math.round(((slices.overhead ?? 0) + overhead) * 100) / 100;
+  slices.costWithOh = Math.round(((slices.costWithOh ?? 0) + added) * 100) / 100;
+  slices.profit = Math.round(((slices.profit ?? 0) + profit) * 100) / 100;
+  slices.total = Math.round(((slices.total ?? 0) + added + profit) * 100) / 100;
+  slices.hours = Math.round(((slices.hours ?? 0) + norm.hours) * 100) / 100;
+  summary.C0 = Math.round((summary.C0 + added) * 100) / 100;
+  summary.profit = Math.round(((summary.profit ?? 0) + profit) * 100) / 100;
+  summary.priceExVat = Math.round(((summary.priceExVat ?? 0) + added + profit) * 100) / 100;
+  if (typeof summary.direct === "number") summary.direct = Math.round((summary.direct + norm.amount) * 100) / 100;
+  if (typeof summary.overhead === "number") summary.overhead = Math.round((summary.overhead + overhead) * 100) / 100;
+}
+
 export function recomputeCalculationCost(
   actorId: string,
   calcId: string,
@@ -4837,6 +4863,7 @@ export function recomputeCalculationCost(
         replacePositions: true,
       });
       Object.assign(item, synced.calc);
+      foldCustomerWorkNormIntoSummary(item);
       if (item.costSummary) item.costSummary.reserve = reserve;
       applyResourceDraftAdjustments(item);
       const stageLabor = item.costSummary?.resourceSlices?.labor ?? 0;
@@ -4869,6 +4896,10 @@ export function recomputeCalculationCost(
     }
 
     const buckets = bucketsFromPositions(item.positions, item.scenarioFactor || 1);
+    if (!(buckets.labor > 0)) {
+      const norm = customerWorkNormLabor(item.positions, item.resourceScheduleParams?.personHourRate ?? 0);
+      if (norm.amount > 0) buckets.labor = norm.amount;
+    }
     const routes = item.busRoutes ?? [];
     let logistics = 0;
     const busFlags: string[] = [];
