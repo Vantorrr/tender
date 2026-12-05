@@ -91,6 +91,31 @@ describe("work core", () => {
     expect(aggregateLaborHours("Стяжка в полах", "", "м2", 10)).toBe(9);
     expect(aggregateLaborHours("Заделка полами", "", "м2", 10)).toBe(9);
     expect(aggregateLaborHours("Основание по полам", "", "м2", 10)).toBe(9);
+    expect(aggregateLaborHours("Монтаж колонн одноэтажных и многоэтажных зданий и", "Монтаж колонн", "1т", 3.7, "09-03-002-05")).toBe(59.2);
+    expect(aggregateLaborHours("Электродуговая сварка при монтаже зданий. Электродуговая", "Монтаж конструкций покрытия", "10 т", 0.23, "09-05-002-02")).toBe(36.8);
+    expect(aggregateLaborHours("Огрунтовка металлических поверхностей за один раз", "АКЗ", "100 м2", 13.5073, "13-03-002-11")).toBe(540.29);
+    expect(aggregateLaborHours("Разработка грунта с погрузкой на автомобили-самосвалы", "Разработка грунта", "1000 м3", 0.2284, "01-01-013-02")).toBe(342.6);
+    expect(aggregateLaborHours("Монтаж балок, ригелей перекрытия, покрытия и под установку", "Монтаж конструкций покрытия", "1т", 2.3, "09-03-002-12")).toBe(36.8);
+    const beam = packageLooseWorks({
+      anchor: "2026-12-05",
+      weekendDays: [],
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      positions: [
+        { id: "beam", code: "09-03-002-12", name: "Монтаж балок, ригелей перекрытия, покрытия и под установку", unit: "1т", quantity: 2.3, rate: 0, rateMissing: true, isWorkItem: true, sourceSectionName: "Монтаж конструкций покрытия" },
+      ],
+    });
+    expect(beam.map((stage) => stage.name)).toEqual(["Конструкции"]);
+    expect(beam[0]?.durationDays).toBe(Math.ceil(36.8 / (4 * 11 * 2)));
+    const quoted = buildWorkQuote([
+      { id: "a", code: "09-03-002-05", name: "Монтаж колонн одноэтажных и многоэтажных зданий и", unit: "1т", quantity: 4, rate: 0, rateMissing: true, isWorkItem: true, sourceDocumentId: "doc-a", sourceSectionName: "Конструкции" },
+      { id: "b", code: "11-01-011-01", name: "Устройство стяжек: цементных толщиной 20 мм", unit: "100 м2", quantity: 1, rate: 0, rateMissing: true, isWorkItem: true, sourceDocumentId: "doc-a", sourceSectionName: "Полы" },
+    ], { personHourRate: 100, documentTotals: [{ documentId: "doc-a", total: 1000 }] });
+    const share = quoted.lines.reduce((sum, line) => sum + (line.customerEstimateAmount ?? 0), 0);
+    expect(share).toBeGreaterThan(0);
+    expect(quoted.lines.every((line) => line.origin === "general_norm" && (line.amount ?? 0) > 0)).toBe(true);
+    expect(quoted.customerEstimateNote).toMatch(/итога сметы заказчика/);
+    expect(quoted.lines.some((line) => line.note.includes("оценка (итог сметы заказчика)"))).toBe(true);
 
     const stages = packageLooseWorks({
       anchor: "2026-12-05",
@@ -110,13 +135,12 @@ describe("work core", () => {
       "Земляные работы",
       "Конструкции",
       "Покрытия и отделка",
-      "Прочие работы",
     ]);
     expect(stages.find((stage) => stage.name === "Подготовка")?.laborHours).toBe(16);
-    expect(stages.find((stage) => stage.name === "Земляные работы")?.laborHours).toBe(150);
+    expect(stages.find((stage) => stage.name === "Земляные работы")?.laborHours).toBe(156);
     expect(stages.find((stage) => stage.name === "Конструкции")?.laborHours).toBe(32);
     expect(stages.find((stage) => stage.name === "Покрытия и отделка")?.laborHours).toBe(72);
-    expect(stages.find((stage) => stage.name === "Прочие работы")?.laborHours).toBeUndefined();
+    expect(stages.some((stage) => stage.name === "Прочие работы")).toBe(false);
 
     const panel = packageLooseWorks({
       anchor: "2026-12-05",
@@ -138,8 +162,8 @@ describe("work core", () => {
         { id: "field", code: "ФЕР01", name: "Устройство поля фильтрации", unit: "м2", quantity: 100, rate: 0, isWorkItem: true },
       ],
     });
-    expect(field.map((stage) => stage.name)).toEqual(["Прочие работы"]);
-    expect(field[0]?.laborHours).toBeUndefined();
+    expect(field.map((stage) => stage.name)).toEqual(["Земляные работы"]);
+    expect(field[0]?.laborHours).toBe(12);
   });
 
   it("keeps a normative schedule unpackaged and builds cash from the graph, the contract and the fact", () => {
@@ -163,6 +187,18 @@ describe("work core", () => {
       { durationBasis: "output_shift", durationDays: 2, benchmarkSource: "ГЭСН01-01" },
     ])).toBe(false);
     expect(isNormativeSchedule([{ benchmarkSource: "шифр 88-127: бурение" }])).toBe(true);
+    expect(isNormativeSchedule([
+      { durationNote: "Нужна бригада: вид работ не распознан" },
+      { durationBasis: "unconfirmed" },
+      { durationBasis: "unconfirmed" },
+      { durationBasis: "unconfirmed" },
+    ])).toBe(false);
+    expect(isNormativeSchedule([
+      { benchmarkSource: "Нормативные часы сметы" },
+      { benchmarkSource: "Нормативные часы сметы" },
+      { benchmarkSource: "Нормативные часы сметы" },
+      { durationBasis: "unconfirmed" },
+    ])).toBe(true);
 
     const payments = planCashEvents({
       stages: [{

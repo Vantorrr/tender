@@ -584,8 +584,10 @@ export interface Calculation {
       origin: "own_norm" | "general_norm" | "subcontract" | "estimate" | "unpriced";
       note: string;
       sourceCount: number;
+      customerEstimateAmount?: number;
     }>;
     note: string;
+    customerEstimateNote?: string;
   };
   /** Separately confirmed office overhead; not folded into Excel V/W/Z. */
   officeOverhead?: number;

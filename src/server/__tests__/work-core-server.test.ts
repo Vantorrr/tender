@@ -60,8 +60,10 @@ describe("work core on a procurement", () => {
     ensureProcurementChain("u-ruk", created.id);
     const draft = readAppData().calculations.find((item) => item.procurementId === created.id && item.kind === "resource_draft")!;
     const finish = draft.workQuote?.lines.find((line) => line.name === "Покрытия и отделка");
+    const hourRate = draft.resourceScheduleParams?.personHourRate ?? 0;
+    const district = draft.northern?.applicable === false ? 1 : (draft.resourceScheduleParams?.districtCoefficient ?? 1);
     expect(finish?.origin).toBe("general_norm");
-    expect(finish?.amount).toBe(132 * (draft.resourceScheduleParams?.personHourRate ?? 0));
+    expect(finish?.amount).toBe(132 * hourRate * (district > 0 ? district : 1));
     expect(draft.workQuote?.lines.some((line) => line.name === "Субподряд")).toBe(true);
     expect(draft.workQuote?.lines.some((line) => /Прейскурант|Возврат|Бригада ·/.test(line.name))).toBe(false);
     expect(draft.costSummary?.C0 ?? 0).not.toBe(finish?.amount);
@@ -82,7 +84,9 @@ describe("work core on a procurement", () => {
       positions: draft.positions.map((position) => position.laborHours === 132 ? { ...position, laborHours: 10, quantity: 10 } : position),
     });
     const quoted = readAppData().calculations.find((item) => item.id === draft.id)!;
-    expect(quoted.workQuote?.lines.find((line) => line.name === "Покрытия и отделка")?.amount).toBe(10 * (quoted.resourceScheduleParams?.personHourRate ?? 0));
+    const quotedDistrict = quoted.northern?.applicable === false ? 1 : (quoted.resourceScheduleParams?.districtCoefficient ?? 1);
+    const quotedRate = (quoted.resourceScheduleParams?.personHourRate ?? 0) * (quotedDistrict > 0 ? quotedDistrict : 1);
+    expect(quoted.workQuote?.lines.find((line) => line.name === "Покрытия и отделка")?.amount).toBe(10 * quotedRate);
 
     mutateAppData((data) => {
       const plan = data.moneyPlans.find((item) => item.procurementId === created.id)!;
@@ -93,7 +97,7 @@ describe("work core on a procurement", () => {
     const rebuilt = readAppData().moneyPlans.find((item) => item.procurementId === created.id)!.payments;
     expect(rebuilt.some((payment) => payment.id === "stale")).toBe(false);
     expect(rebuilt.some((payment) => payment.origin === "contract" && payment.type === "avans")).toBe(true);
-    expect(rebuilt.some((payment) => payment.origin === "gpr" && payment.amount === 10 * (quoted.resourceScheduleParams?.personHourRate ?? 0))).toBe(true);
+    expect(rebuilt.some((payment) => payment.origin === "gpr" && payment.amount === 10 * quotedRate)).toBe(true);
 
     mutateAppData((data) => {
       const plan = data.moneyPlans.find((item) => item.procurementId === created.id)!;

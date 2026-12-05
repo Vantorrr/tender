@@ -28,11 +28,14 @@ export interface WorkQuoteLine {
   origin: CostOrigin;
   note: string;
   sourceCount: number;
+  /** Share of the customer document total, by norm-hours. Not the trade price. */
+  customerEstimateAmount?: number;
 }
 
 export interface WorkQuote {
   lines: WorkQuoteLine[];
   note: string;
+  customerEstimateNote?: string;
 }
 
 export interface PurchaseMaterial {
@@ -59,6 +62,7 @@ type SourceRow = Pick<
   | "sourceSectionName"
   | "sourceWorkName"
   | "sourcePositionId"
+  | "sourceDocumentId"
 > & { customerRate?: number };
 
 const PHASES: Array<{ id: string; title: string; rank: number; types: WorkType[] }> = [
@@ -96,30 +100,87 @@ const FLOOR_WORD = /(?<![а-яё])пол(?:овыми|овая|овой|овог
 /** Разборка, not the adjective разборный in сборно-разборные. */
 const DEMOLITION_WORD = /демонтаж|разборк/iu;
 
-function phaseOf(name: string, section = ""): (typeof PHASES)[number] {
+/** GESN collection → phase. Checked after the work name and before a loose section word such as «покрытия». */
+const CHAPTER_PHASE: Record<string, string> = {
+  "01": "earth",
+  "06": "structure",
+  "07": "structure",
+  "08": "structure",
+  "09": "structure",
+  "53": "structure",
+  "10": "finish",
+  "11": "finish",
+  "12": "finish",
+  "13": "finish",
+  "15": "finish",
+  "20": "finish",
+  "26": "finish",
+  "46": "finish",
+  "61": "finish",
+  "62": "finish",
+};
+
+function phaseOf(name: string, section = "", code = ""): (typeof PHASES)[number] {
   const pick = (text: string) => {
     if (DEMOLITION_WORD.test(text)) return PHASES[0]!;
-    if (/покрыти|отделк|окраск|покраск|кровл|акз|антикор/iu.test(text) || FLOOR_WORD.test(text)) return PHASES[4]!;
     if (/основан|подушк|подсып|щебен|геотекстил/iu.test(text)) return PHASES[2]!;
     if (/планировк|бульдозер|земл|транше|котлован|выемк|насып/iu.test(text)) return PHASES[1]!;
+    if (/кровл|акз|антикор|окраск|покраск/iu.test(text) || FLOOR_WORD.test(text)) return PHASES[4]!;
+    if (/покрыти|отделк/iu.test(text)) return PHASES[4]!;
     if (/подготов|расчист|мобилиз/iu.test(text)) return PHASES[0]!;
     if (/благоустр|рекультивац|озелен/iu.test(text)) return PHASES[5]!;
     return null;
   };
   const head = name.split(":")[0] ?? name;
-  return pick(head) ?? pick(section) ?? PHASES.find((phase) => phase.types.includes(workTypeHint(name, section))) ?? PHASES[6]!;
+  const fromName = pick(head);
+  // «бетонной подготовки» is a GESN work, not site mobilisation. A chapter outranks that word.
+  // Demolition, earth and bases still come from the name.
+  const prepByWord = fromName?.id === "prep" && /подготов|расчист|мобилиз/iu.test(head) && !DEMOLITION_WORD.test(head);
+  if (fromName && fromName.id !== "finish" && !prepByWord) return fromName;
+  if (DEMOLITION_WORD.test(head) || DEMOLITION_WORD.test(section)) return PHASES[0]!;
+  if (/кровл|акз|антикор|окраск|покраск/iu.test(head) || FLOOR_WORD.test(head)) return PHASES[4]!;
+  const chapter = gesnChapter(code);
+  const fromChapter = chapter ? PHASES.find((phase) => phase.id === CHAPTER_PHASE[chapter]) : undefined;
+  if (fromChapter) return fromChapter;
+  return fromName ?? pick(section) ?? PHASES.find((phase) => phase.types.includes(workTypeHint(name, section))) ?? PHASES[6]!;
 }
 
-/** Person-hours per unit when the estimate has no ЗТ. Coarse trade rates, not a GESN line. */
-const AGGREGATE_HOURS: Array<{ match: RegExp; perUnit: Record<string, number> }> = [
-  { match: DEMOLITION_WORD, perUnit: { м2: 0.35, м3: 1.2, т: 8, шт: 2 } },
-  { match: /кровл/iu, perUnit: { м2: 1.1, м: 0.6 } },
-  { match: /покрыт/iu, perUnit: { м2: 0.9 } },
-  { match: FLOOR_WORD, perUnit: { м2: 0.9 } },
-  { match: /акз|антикор|окрас|покрас/iu, perUnit: { м2: 0.4, м: 0.25 } },
-  { match: /(?<!де)монтаж|металлоконструк/iu, perUnit: { т: 16, тн: 16, шт: 5, м: 0.8 } },
-  { match: /земл|транше|котлован|планиров|насып|выемк/iu, perUnit: { м3: 1.5, м2: 0.12 } },
-  { match: /бетон/iu, perUnit: { м3: 4.5 } },
+/**
+ * Person-hours per physical unit. The key is a GESN collection (09, 11, 12…), not a line cipher.
+ * Coarse trade rates, not a GESN norm line.
+ */
+const CHAPTER_HOURS: Record<string, Record<string, number>> = {
+  "01": { м3: 1.5, м2: 0.12, м: 0.4, т: 2 },
+  "06": { м3: 4.5, м2: 0.35, т: 12, шт: 1.5 },
+  "07": { м3: 3.5, шт: 0.8, т: 10, м2: 0.4 },
+  "08": { м3: 5.5, м2: 0.8, т: 6, шт: 0.4 },
+  "09": { т: 16, шт: 5, м: 0.8, м2: 0.45 },
+  "10": { м2: 0.7, м3: 6, м: 0.35, шт: 3 },
+  "11": { м2: 0.9, м: 0.4 },
+  "12": { м2: 1.1, м: 0.6 },
+  "13": { м2: 0.4, м: 0.25, т: 8 },
+  "15": { м2: 0.4, м: 0.2 },
+  "20": { шт: 4, м2: 1.2 },
+  "26": { м2: 0.35, м3: 1.2, м: 0.2 },
+  "46": { м2: 0.35, м3: 1.2, т: 8, шт: 2, м: 0.2 },
+  "53": { м3: 6, м2: 1.2, м: 0.5 },
+  "61": { м2: 0.55 },
+  "62": { м2: 0.25 },
+};
+
+/** Keyword fallback when the cipher is missing or the collection has no rate for the unit. */
+const KEYWORD_HOURS: Array<{ match: RegExp; perUnit: Record<string, number> }> = [
+  { match: DEMOLITION_WORD, perUnit: CHAPTER_HOURS["46"]! },
+  { match: /кровл/iu, perUnit: CHAPTER_HOURS["12"]! },
+  { match: /изоляц|утеплит|пароизол/iu, perUnit: CHAPTER_HOURS["26"]! },
+  { match: FLOOR_WORD, perUnit: CHAPTER_HOURS["11"]! },
+  { match: /покрыт/iu, perUnit: CHAPTER_HOURS["11"]! },
+  { match: /акз|антикор|окрас|покрас|грунтов/iu, perUnit: CHAPTER_HOURS["13"]! },
+  { match: /кладк/iu, perUnit: CHAPTER_HOURS["08"]! },
+  { match: /бетон/iu, perUnit: CHAPTER_HOURS["06"]! },
+  { match: /земл|транше|котлован|планиров|насып|выемк/iu, perUnit: CHAPTER_HOURS["01"]! },
+  { match: /(?<!де)монтаж|металлоконструк|фахверк/iu, perUnit: CHAPTER_HOURS["09"]! },
+  { match: /штукат|шпатл|обо[ий]|облицов/iu, perUnit: CHAPTER_HOURS["15"]! },
 ];
 
 const DEFAULT_PACK_CREW = 4;
@@ -128,15 +189,43 @@ function foldUnit(unit: string): string {
   return unit.toLocaleLowerCase("ru-RU").replace(/ё/g, "е").replace(/\s+/g, "").replace("м²", "м2").replace("м³", "м3").replace("м2.", "м2");
 }
 
-/** Hours from the trade table. Zero means this name and unit have no aggregated norm. */
-export function aggregateLaborHours(name: string, section: string, unit: string, quantity: number): number {
-  if (!(quantity > 0)) return 0;
+/** «100 м2» is 100 square metres, «10 т» is 10 tonnes, «1т» is a tonne. */
+export function parseMeasuredUnit(unit: string): { multiplier: number; base: string } | null {
+  const folded = foldUnit(unit).replace(/тн$/, "т").replace(/(\d)тн/, "$1т");
+  const match = /^(\d+(?:[.,]\d+)?)?(м2|м3|шт|кг|т|м)$/u.exec(folded);
+  if (!match?.[2]) return null;
+  const multiplier = match[1] ? Number(match[1].replace(",", ".")) : 1;
+  if (!(multiplier > 0)) return null;
+  return { multiplier, base: match[2] };
+}
+
+/** Leading collection of a GESN/FER cipher: 09-03-002-05 and ФЕР12-01 are collections 09 and 12. */
+export function gesnChapter(code: string): string | null {
+  const text = code.trim();
+  const prefixed = /(?:ГЭСН|ФЕР|ТЕР|ТЕРР)\s*(\d{2})/iu.exec(text);
+  if (prefixed?.[1]) return prefixed[1];
+  const plain = /^(\d{2})(?:-|\.|$)/u.exec(text);
+  return plain?.[1] ?? null;
+}
+
+function hoursPerUnit(name: string, section: string, base: string, code: string): number {
   const text = `${name} ${section}`;
-  const key = foldUnit(unit);
-  const row = AGGREGATE_HOURS.find((item) => item.match.test(text));
-  const per = row?.perUnit[key];
-  if (!(per && per > 0)) return 0;
-  return roundMoney(Math.abs(quantity) * per);
+  if (DEMOLITION_WORD.test(text)) return CHAPTER_HOURS["46"]?.[base] ?? 0;
+  const chapter = gesnChapter(code);
+  const fromChapter = chapter ? CHAPTER_HOURS[chapter]?.[base] : undefined;
+  if (fromChapter && fromChapter > 0) return fromChapter;
+  const row = KEYWORD_HOURS.find((item) => item.match.test(text));
+  return row?.perUnit[base] ?? 0;
+}
+
+/** Hours from the trade table. Zero means this name, cipher and unit have no aggregated norm. */
+export function aggregateLaborHours(name: string, section: string, unit: string, quantity: number, code = ""): number {
+  if (!(quantity > 0)) return 0;
+  const measured = parseMeasuredUnit(unit);
+  if (!measured) return 0;
+  const per = hoursPerUnit(name, section, measured.base, code);
+  if (!(per > 0)) return 0;
+  return roundMoney(Math.abs(quantity) * measured.multiplier * per);
 }
 
 function roundMoney(value: number): number {
@@ -181,7 +270,7 @@ function memberAmount(row: SourceRow, personHourRate: number, statedHours: numbe
       norm: false,
     };
   }
-  const normHours = aggregateLaborHours(row.name, row.sourceSectionName ?? row.sourceWorkName ?? "", row.unit, row.quantity);
+  const normHours = aggregateLaborHours(row.name, row.sourceSectionName ?? row.sourceWorkName ?? "", row.unit, row.quantity, row.code);
   if (normHours > 0 && personHourRate > 0) {
     return { origin: "general_norm", amount: roundMoney(normHours * personHourRate), norm: true };
   }
@@ -200,8 +289,43 @@ function skipNoise(row: SourceRow): boolean {
   return !row.name.trim() || /^(?:НР|СП)$/iu.test(row.code.trim());
 }
 
+function laborBasis(row: SourceRow, all: SourceRow[]): number {
+  const stated = hoursForWork(row, all);
+  if (stated > 0) return stated;
+  return aggregateLaborHours(row.name, row.sourceSectionName ?? row.sourceWorkName ?? "", row.unit, row.quantity, row.code);
+}
+
+/** Document total shared by norm-hours. A reference next to the trade price, not a replacement. */
+function customerEstimateShares(
+  works: SourceRow[],
+  totals: Array<{ documentId: string; total: number }>,
+  all: SourceRow[],
+): Map<string, number> {
+  const totalOf = new Map(totals.filter((item) => item.total > 0 && item.documentId).map((item) => [item.documentId, item.total]));
+  const share = new Map<string, number>();
+  const groups = new Map<string, SourceRow[]>();
+  for (const row of works) {
+    const documentId = row.sourceDocumentId ?? "";
+    if (!documentId || !totalOf.has(documentId) || subcontractLine(row.name, row.code)) continue;
+    groups.set(documentId, [...(groups.get(documentId) ?? []), row]);
+  }
+  for (const [documentId, members] of groups) {
+    const weighted = members.map((row) => ({ id: row.id, hours: laborBasis(row, all) }));
+    const sum = weighted.reduce((total, item) => total + item.hours, 0);
+    const documentTotal = totalOf.get(documentId) ?? 0;
+    if (!(sum > 0) || !(documentTotal > 0)) continue;
+    for (const item of weighted) {
+      if (item.hours > 0) share.set(item.id, roundMoney(documentTotal * item.hours / sum));
+    }
+  }
+  return share;
+}
+
 /** One priced line per technological phase. Resource rows stay out of the bill. */
-export function buildWorkQuote(rows: SourceRow[], opts?: { personHourRate?: number }): WorkQuote {
+export function buildWorkQuote(rows: SourceRow[], opts?: {
+  personHourRate?: number;
+  documentTotals?: Array<{ documentId: string; total: number }>;
+}): WorkQuote {
   const personHourRate = opts?.personHourRate ?? 0;
   const works = rows.filter((row) => !skipNoise(row) && (isWorkRow(row) || subcontractLine(row.name, row.code)));
   if (!works.length) {
@@ -212,11 +336,12 @@ export function buildWorkQuote(rows: SourceRow[], opts?: { personHourRate?: numb
         : "В документах нет распознанных работ. Расчёт не из чего собрать.",
     };
   }
+  const shares = customerEstimateShares(works, opts?.documentTotals ?? [], rows);
   const groups = new Map<string, { phase: (typeof PHASES)[number]; rows: SourceRow[] }>();
   for (const row of works) {
     const phase = subcontractLine(row.name, row.code)
       ? { id: "sub", title: "Субподряд", rank: 7, types: [] as WorkType[] }
-      : phaseOf(row.name, row.sourceSectionName ?? row.sourceWorkName ?? "");
+      : phaseOf(row.name, row.sourceSectionName ?? row.sourceWorkName ?? "", row.code);
     const group = groups.get(phase.id) ?? { phase, rows: [] };
     group.rows.push(row);
     groups.set(phase.id, group);
@@ -234,6 +359,8 @@ export function buildWorkQuote(rows: SourceRow[], opts?: { personHourRate?: numb
         : members.length;
       const unit = sameUnit ? [...units][0]! : "работа";
       const missing = members.length - priced.length;
+      const estimateAmount = roundMoney(members.reduce((sum, row) => sum + (shares.get(row.id) ?? 0), 0));
+      const estimateNote = estimateAmount > 0 ? "оценка (итог сметы заказчика)" : "";
       if (!priced.length) {
         return {
           id: `wq-${phase.id}`,
@@ -244,10 +371,14 @@ export function buildWorkQuote(rows: SourceRow[], opts?: { personHourRate?: numb
           rate: null,
           amount: null,
           origin: "unpriced" as const,
-          note: subcontractLine(members[0]?.name ?? "", members[0]?.code ?? "")
-            ? "субподряд: нет ставки, нужна оценка"
-            : "нет цены: нет своей нормы, нет часов ГЭСН/ЕНиР и нет ставки в смете",
+          note: [
+            subcontractLine(members[0]?.name ?? "", members[0]?.code ?? "")
+              ? "субподряд: нет ставки, нужна оценка"
+              : "нет цены: нет своей нормы, нет часов ГЭСН/ЕНиР и нет ставки в смете",
+            estimateNote,
+          ].filter(Boolean).join(" · "),
           sourceCount: members.length,
+          ...(estimateAmount > 0 ? { customerEstimateAmount: estimateAmount } : {}),
         };
       }
       const amount = roundMoney(priced.reduce((sum, item) => sum + item.money.amount, 0));
@@ -255,7 +386,8 @@ export function buildWorkQuote(rows: SourceRow[], opts?: { personHourRate?: numb
       const origin = origins.length === 1 ? origins[0]! : "estimate";
       const note = [
         origins.map((item) => COST_ORIGIN_LABEL[item]).join(", "),
-        priced.some((item) => item.money.norm) ? "укрупнённая норма, чел.-ч на единицу вида работ" : "",
+        priced.some((item) => item.money.norm) ? "укрупнённая норма по главе ГЭСН и единице" : "",
+        estimateNote,
         missing ? `без цены: ${missing} из ${members.length}` : `${members.length} поз.`,
       ].filter(Boolean).join(" · ");
       return {
@@ -269,14 +401,17 @@ export function buildWorkQuote(rows: SourceRow[], opts?: { personHourRate?: numb
         origin,
         note,
         sourceCount: members.length,
+        ...(estimateAmount > 0 ? { customerEstimateAmount: estimateAmount } : {}),
       };
     });
   const unpriced = lines.filter((line) => line.origin === "unpriced").length;
+  const hasEstimate = lines.some((line) => (line.customerEstimateAmount ?? 0) > 0);
   return {
     lines,
     note: unpriced
       ? `Укрупнённые работы: ${lines.length}. Без цены: ${unpriced} — для них нет нормы и нет ставки.`
       : `Укрупнённые работы: ${lines.length}. У каждой строки указан источник цены.`,
+    ...(hasEstimate ? { customerEstimateNote: "Оценка из итога сметы заказчика разложена по работам пропорционально нормо-часам. Это ориентир рядом с общестроем." } : {}),
   };
 }
 
@@ -291,18 +426,20 @@ function durationFromHours(hours: number, crew: number, shiftHours: number, shif
  * A single output shift or a ГЭСН cipher on an otherwise dateless estimate is not enough:
  * those dumps are packaged into phases.
  */
+function stageIsNormativeMark(stage: Pick<GprStage, "durationBasis" | "benchmarkSource" | "durationNote">): boolean {
+  const source = stage.benchmarkSource ?? "";
+  const note = stage.durationNote ?? "";
+  if (stage.durationBasis === "site_daily") return true;
+  if (source.startsWith("Нормативные часы")) return true;
+  if (/88-127|0-68|ЕНиР/u.test(source)) return true;
+  if (note.includes("Нужна бригада")) return true;
+  return false;
+}
+
 export function isNormativeSchedule(stages: Array<Pick<GprStage, "durationBasis" | "benchmarkSource" | "durationNote" | "durationDays">>): boolean {
-  const marked = stages.some((stage) => {
-    const source = stage.benchmarkSource ?? "";
-    const note = stage.durationNote ?? "";
-    if (stage.durationBasis === "site_daily") return true;
-    if (source.startsWith("Нормативные часы")) return true;
-    if (/88-127|0-68|ЕНиР/u.test(source)) return true;
-    if (note.includes("Нужна бригада")) return true;
-    return false;
-  });
-  if (marked) return true;
   if (!stages.length) return false;
+  const marked = stages.filter((stage) => stageIsNormativeMark(stage)).length;
+  if (marked / stages.length >= 0.5) return true;
   const dated = stages.filter((stage) => (stage.durationDays ?? 0) > 0).length;
   return dated / stages.length >= 0.5;
 }
@@ -319,7 +456,7 @@ export function packageLooseWorks(input: {
   if (!works.length) return [];
   const byPhase = new Map<string, { phase: (typeof PHASES)[number]; works: SourceRow[] }>();
   for (const row of works) {
-    const phase = phaseOf(row.name, row.sourceSectionName ?? "");
+    const phase = phaseOf(row.name, row.sourceSectionName ?? "", row.code);
     const group = byPhase.get(phase.id) ?? { phase, works: [] };
     group.works.push(row);
     byPhase.set(phase.id, group);
@@ -336,7 +473,7 @@ export function packageLooseWorks(input: {
         hours += stated;
         continue;
       }
-      const norm = aggregateLaborHours(row.name, row.sourceSectionName ?? "", row.unit, row.quantity);
+      const norm = aggregateLaborHours(row.name, row.sourceSectionName ?? "", row.unit, row.quantity, row.code);
       if (norm > 0) {
         hours += norm;
         usedAggregate = true;
@@ -548,15 +685,22 @@ function contractAdvancePercent(text: string): number {
   return 0;
 }
 
-function resourceSpend(resource: NonNullable<GprStage["resources"]>[number], personHourRate: number): { amount: number; note: string } | null {
+function resourceSpend(
+  resource: NonNullable<GprStage["resources"]>[number],
+  personHourRate: number,
+  tariffBase = 0,
+): { amount: number; note: string } | null {
   if (isPlaceholderResource(resource.name) || isPriceListLine(resource.name) || isReturnLine(resource.name)) return null;
   if (resource.kind === "labor" && !hourUnit(resource.unit)) return null;
   if (!(resource.quantity > 0)) return null;
+  // A missing rate, or the bare person-hour tariff, is the same price as the quote: hours × tariff × district.
+  // A different directory rate stays as stated.
+  const tariffFill = resource.rate == null || !(resource.rate > 0) || (tariffBase > 0 && Math.abs(resource.rate - tariffBase) < 0.01);
+  if (resource.kind === "labor" && hourUnit(resource.unit) && personHourRate > 0 && tariffFill) {
+    return { amount: roundMoney(resource.quantity * personHourRate), note: "план ГПР · общестрой норма, чел.-ч" };
+  }
   if (resource.rate != null && resource.rate > 0) {
     return { amount: roundMoney(resource.quantity * resource.rate), note: "план ГПР · ставка ресурса" };
-  }
-  if (resource.kind === "labor" && hourUnit(resource.unit) && personHourRate > 0) {
-    return { amount: roundMoney(resource.quantity * personHourRate), note: "план ГПР · общестрой норма, чел.-ч" };
   }
   return null;
 }
@@ -564,6 +708,8 @@ function resourceSpend(resource: NonNullable<GprStage["resources"]>[number], per
 export function planCashEvents(input: {
   stages: Array<Pick<GprStage, "id" | "name" | "start" | "resources" | "planVolume" | "laborHours">>;
   personHourRate?: number;
+  /** Bare tariff before the district coefficient. A labor row priced at this rate is repriced with personHourRate. */
+  personHourTariffBase?: number;
   contractText?: string;
   quoteTotal?: number;
   production?: Array<{ workName: string; fact: number; plan: number }>;
@@ -572,13 +718,14 @@ export function planCashEvents(input: {
   const manual = (input.manual ?? []).filter((payment) => payment.origin == null || payment.origin === "manual");
   const auto: MoneyPayment[] = [];
   const personHourRate = input.personHourRate ?? 0;
+  const tariffBase = input.personHourTariffBase ?? 0;
   input.stages.forEach((stage, stageIndex) => {
     const date = stage.start || new Date().toISOString().slice(0, 10);
     const parts = dateParts(date);
     const lines: Array<{ id: string; name: string; amount: number; note: string }> = [];
     let pricedHourLabor = false;
     for (const resource of stage.resources ?? []) {
-      const spend = resourceSpend(resource, personHourRate);
+      const spend = resourceSpend(resource, personHourRate, tariffBase);
       if (!spend) continue;
       if (resource.kind === "labor" && hourUnit(resource.unit)) pricedHourLabor = true;
       lines.push({ id: resource.id, name: resource.name, amount: spend.amount, note: spend.note });
