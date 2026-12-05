@@ -31,8 +31,9 @@ describe("work core", () => {
     expect(earth?.origin).toBe("general_norm");
     expect(earth?.amount).toBe(80 * 500);
     const finish = quote.lines.find((line) => line.name === "Покрытия и отделка");
-    expect(finish?.origin).toBe("unpriced");
-    expect(finish?.note).toMatch(/нет цены/);
+    expect(finish?.origin).toBe("general_norm");
+    expect(finish?.amount).toBe(40 * 0.4 * 500);
+    expect(finish?.note).toMatch(/укрупнённая норма/);
     const sub = quote.lines.find((line) => line.name === "Субподряд");
     expect(sub?.origin).toBe("subcontract");
     expect(sub?.amount).toBe(342228 * 12);
@@ -72,7 +73,8 @@ describe("work core", () => {
     expect(earth.resources?.some((resource) => resource.name === "Бульдозер")).toBe(true);
     expect(earth.resources?.some((resource) => /Указать/.test(resource.name))).toBe(false);
     expect(stages[1]?.dependsOn).toBe(earth.id);
-    expect(stages[1]?.durationBasis).toBe("unconfirmed");
+    expect(stages[1]?.durationDays).toBe(Math.ceil((10 * 0.4) / (4 * 11 * 2)));
+    expect(stages[1]?.start > earth.start).toBe(true);
   });
 
   it("keeps a normative schedule unpackaged and builds cash from the graph, the contract and the fact", () => {
@@ -88,6 +90,14 @@ describe("work core", () => {
     }];
     expect(isNormativeSchedule(normative)).toBe(true);
     expect(isNormativeSchedule([{ durationBasis: "unconfirmed" }])).toBe(false);
+    expect(isNormativeSchedule([{ durationBasis: "output_shift", benchmarkSource: "ГЭСН01-01", durationDays: 3 }])).toBe(true);
+    expect(isNormativeSchedule([
+      { durationBasis: "unconfirmed" },
+      { durationBasis: "unconfirmed" },
+      { durationBasis: "unconfirmed" },
+      { durationBasis: "output_shift", durationDays: 2, benchmarkSource: "ГЭСН01-01" },
+    ])).toBe(false);
+    expect(isNormativeSchedule([{ benchmarkSource: "шифр 88-127: бурение" }])).toBe(true);
 
     const payments = planCashEvents({
       stages: [{

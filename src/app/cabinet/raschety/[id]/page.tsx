@@ -1068,9 +1068,18 @@ export default function RaschetDetailPage() {
         </div>
       )}
 
+      {calc.kind !== "customer_original" && calc.workQuote && calc.workQuote.lines.some((line) => (line.amount ?? 0) > 0) ? (
+        <p className="mb-4 rounded-xl border border-[var(--tk-line)] bg-white/80 px-4 py-3 text-sm" data-testid="work-quote-banner">
+          Расчёт работ: {formatMoney(calc.workQuote.lines.reduce((sum, line) => sum + (line.amount ?? 0), 0))}. Источник указан у каждой строки.
+        </p>
+      ) : null}
+
       {!locked && calc.positions.length === 0 ? (
         <section className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="status" data-testid="empty-calculation-guidance">
           <h2 className="font-semibold">В расчёте пока нет строк</h2>
+          <p className="mt-1" data-testid="work-quote-empty-note">
+            {calc.workQuote?.note || "В документах нет распознанных работ. Расчёт не из чего собрать."}
+          </p>
           <p className="mt-1">
             Документы и ИИ-сводка сами по себе не превращаются в сметные позиции. Загрузите смету с распознаваемыми строками или добавьте работы и ресурсы из справочников — без этого стоимость считать не из чего.
           </p>
