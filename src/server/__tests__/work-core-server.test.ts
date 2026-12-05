@@ -75,4 +75,38 @@ describe("work core on a procurement", () => {
     expect(money.payments.some((payment) => payment.origin === "contract" && payment.type === "avans")).toBe(true);
     expect(money.payments.some((payment) => /Прейскурант|Возврат/.test(payment.title))).toBe(false);
   });
+
+  it("does not rewrite the money plan for a role without the money section", () => {
+    const created = createManualProcurement("u-ruk", { title: "График без права на деньги", region: "Ямал" });
+    sendProcurementToCalculation("u-ruk", created.id);
+    ensureProcurementChain("u-ruk", created.id);
+    createProcurementSchedule("u-ruk", created.id);
+    const sentinel = {
+      id: "pay-hand",
+      type: "spisanie" as const,
+      title: "Корректировка кассы",
+      amount: 50,
+      date: "2026-12-06",
+      week: 49,
+      month: 12,
+      origin: "manual" as const,
+    };
+    mutateAppData((data) => {
+      const plan = data.moneyPlans.find((item) => item.procurementId === created.id)!;
+      plan.payments = [sentinel];
+      const schedule = data.schedules.find((item) => item.procurementId === created.id)!;
+      schedule.stages = [{
+        id: "gs-paint",
+        name: "Окраска",
+        start: "2026-12-05",
+        end: "2026-12-06",
+        sequence: 1,
+        resources: [{ id: "mat", kind: "material", name: "Краска", unit: "кг", quantity: 40, rate: 500, quantityBasis: "material_qty" }],
+      }];
+      return data;
+    });
+    createProcurementSchedule("u-obj", created.id);
+    const payments = readAppData().moneyPlans.find((item) => item.procurementId === created.id)!.payments;
+    expect(payments).toEqual([sentinel]);
+  });
 });

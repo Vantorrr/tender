@@ -102,7 +102,7 @@ import {
   type BusRouteInput,
   type NorthernInputs,
 } from "@/lib/cost-engine";
-import { assertDeleteAllowed, assertGprWrite, assertOrgAccess, assertSection } from "@/server/acl";
+import { assertDeleteAllowed, assertGprWrite, assertOrgAccess, assertSection, userHasSection } from "@/server/acl";
 import {
   overheadsFromWorks,
   roundMoney,
@@ -3235,6 +3235,7 @@ export function createProcurementSchedule(
       : [];
     const nextStages = packed.length ? packed : derived;
     const syncCash = (stages: GprStage[]) => {
+      if (!userHasSection(actor, "dengi")) return;
       if (!procurement.moneyId) return;
       const plan = data.moneyPlans.find((item) => item.id === procurement.moneyId);
       if (!plan) return;
