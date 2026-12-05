@@ -3,6 +3,7 @@ import { mergeStageResources } from "@/lib/resource-merge";
 import {
   aggregateLaborHours,
   buildWorkQuote,
+  customerWorkNormLabor,
   isNormativeSchedule,
   packageLooseWorks,
   planCashEvents,
@@ -92,6 +93,9 @@ describe("work core", () => {
     expect(aggregateLaborHours("Заделка полами", "", "м2", 10)).toBe(9);
     expect(aggregateLaborHours("Основание по полам", "", "м2", 10)).toBe(9);
     expect(aggregateLaborHours("Монтаж колонн одноэтажных и многоэтажных зданий и", "Монтаж колонн", "1т", 3.7, "09-03-002-05")).toBe(59.2);
+    expect(aggregateLaborHours("Устройство полов", "Демонтаж покрытий", "100 м2", 1, "11-01-015-01")).toBe(90);
+    expect(aggregateLaborHours("Окраска стен", "Разборка кровли", "100 м2", 1, "15-04-007-01")).toBe(40);
+    expect(aggregateLaborHours("Устройство кровель", "Демонтаж", "100 м2", 1, "12-01-002-09")).toBe(110);
     expect(aggregateLaborHours("Электродуговая сварка при монтаже зданий. Электродуговая", "Монтаж конструкций покрытия", "10 т", 0.23, "09-05-002-02")).toBe(36.8);
     expect(aggregateLaborHours("Огрунтовка металлических поверхностей за один раз", "АКЗ", "100 м2", 13.5073, "13-03-002-11")).toBe(540.29);
     expect(aggregateLaborHours("Разработка грунта с погрузкой на автомобили-самосвалы", "Разработка грунта", "1000 м3", 0.2284, "01-01-013-02")).toBe(342.6);
@@ -116,6 +120,14 @@ describe("work core", () => {
     expect(quoted.lines.every((line) => line.origin === "general_norm" && (line.amount ?? 0) > 0)).toBe(true);
     expect(quoted.customerEstimateNote).toMatch(/итога сметы заказчика/);
     expect(quoted.lines.some((line) => line.note.includes("оценка (итог сметы заказчика)"))).toBe(true);
+    const sectionTrap = buildWorkQuote([
+      { id: "floor", code: "11-01-015-01", name: "Устройство полов", unit: "100 м2", quantity: 1, rate: 0, rateMissing: false, isWorkItem: true, sourceSectionName: "Демонтаж покрытий" },
+      { id: "paint", code: "15-04-007-01", name: "Окраска стен", unit: "100 м2", quantity: 1, rate: 0, rateMissing: false, isWorkItem: true, sourceSectionName: "Разборка кровли" },
+      { id: "roof", code: "12-01-002-09", name: "Устройство кровель", unit: "100 м2", quantity: 1, rate: 0, rateMissing: false, isWorkItem: true, sourceSectionName: "Демонтаж" },
+    ], { personHourRate: 100 });
+    expect(sectionTrap.lines.map((line) => line.phase)).toEqual(["Покрытия и отделка"]);
+    expect(sectionTrap.lines[0]?.amount).toBe(90 * 100 + 40 * 100 + 110 * 100);
+    expect(sectionTrap.lines[0]?.origin).toBe("general_norm");
 
     const stages = packageLooseWorks({
       anchor: "2026-12-05",
@@ -193,11 +205,20 @@ describe("work core", () => {
       { durationBasis: "unconfirmed" },
       { durationBasis: "unconfirmed" },
     ])).toBe(false);
+    const undatedHours = [
+      { benchmarkSource: "Нормативные часы сметы" },
+      { benchmarkSource: "Нормативные часы сметы" },
+      { benchmarkSource: "Нормативные часы сметы" },
+      { durationBasis: "unconfirmed" as const },
+    ];
+    expect(isNormativeSchedule(undatedHours)).toBe(true);
+    expect(isNormativeSchedule(undatedHours, { undatedLaborHours: false })).toBe(false);
     expect(isNormativeSchedule([
-      { benchmarkSource: "Нормативные часы сметы" },
-      { benchmarkSource: "Нормативные часы сметы" },
-      { benchmarkSource: "Нормативные часы сметы" },
-      { durationBasis: "unconfirmed" },
+      { name: "Монтаж конструкций", benchmarkSource: "Нормативные часы сметы" },
+      { name: "Бурение скважин", benchmarkSource: "Нормативные часы сметы", durationDays: 12 },
+    ], { undatedLaborHours: false })).toBe(true);
+    expect(isNormativeSchedule([
+      { durationNote: "Для срока 30/60/90 сут. нужно 35/18/12 машин" },
     ])).toBe(true);
 
     const payments = planCashEvents({
@@ -302,5 +323,61 @@ describe("work core", () => {
       ],
     });
     expect(withOtherWork.find((row) => row.name === "Краска")?.quantity).toBe(62);
+  });
+
+  it("prices official labor from stated hours and the row rate before the chapter norm", () => {
+    const chapter = aggregateLaborHours("Устройство полов", "Раздел", "100 м2", 2, "11-01-015-01");
+    expect(chapter).toBeGreaterThan(10);
+    const stated = customerWorkNormLabor([
+      { id: "floor", costRole: "customer_source", code: "11-01-015-01", name: "Устройство полов", unit: "100 м2", quantity: 2, rate: 0, rateMissing: false, isWorkItem: true, laborHours: 10, sourceSectionName: "Раздел" },
+    ], 100);
+    expect(stated).toEqual({ hours: 10, amount: 1000 });
+    const nested = customerWorkNormLabor([
+      { id: "paint", costRole: "customer_source", code: "15-04-007-01", name: "Окраска стен", unit: "100 м2", quantity: 1, rate: 0, rateMissing: false, isWorkItem: true, sourceWorkName: "Окраска стен", sourceSectionName: "Раздел" },
+      { id: "zt", code: "ЗТ", name: "Затраты труда", unit: "чел.-ч", quantity: 40, rate: 0, rateMissing: true, isWorkItem: false, laborHours: 40, sourceWorkName: "Окраска стен" },
+    ], 100);
+    expect(nested).toEqual({ hours: 40, amount: 4000 });
+    const rated = customerWorkNormLabor([
+      { id: "door", costRole: "customer_source", code: "10-01-047-01", name: "Установка дверей", unit: "100 м2", quantity: 2, rate: 500, rateMissing: false, rateBasis: "directory", isWorkItem: true, laborHours: 80, sourceSectionName: "Раздел" },
+    ], 100);
+    expect(rated).toEqual({ hours: 0, amount: 1000 });
+    const bare = customerWorkNormLabor([
+      { id: "floor", costRole: "customer_source", code: "11-01-015-01", name: "Устройство полов", unit: "100 м2", quantity: 2, rate: 0, rateMissing: false, isWorkItem: true, sourceSectionName: "Раздел" },
+    ], 100);
+    expect(bare).toEqual({ hours: chapter, amount: chapter * 100 });
+    const customerPrice = customerWorkNormLabor([
+      { id: "cable", costRole: "customer_source", code: "ФЕР-КАБ", name: "Прокладка кабеля", unit: "м", quantity: 600, rate: 1000, rateMissing: false, isWorkItem: true, sourceSectionName: "Сети" },
+    ], 100);
+    expect(customerPrice).toEqual({ hours: 0, amount: 0 });
+
+    const sameName = (id: string) => ({
+      id,
+      costRole: "customer_source" as const,
+      code: "15-04-007-01",
+      name: "Окраска стен",
+      unit: "100 м2",
+      quantity: 1,
+      rate: 0,
+      rateMissing: false,
+      isWorkItem: true,
+      sourceWorkName: "Окраска стен",
+      sourceSectionName: "Раздел",
+    });
+    const repeated = customerWorkNormLabor([
+      sameName("a"),
+      sameName("b"),
+      { id: "zt1", code: "ЗТ", name: "Затраты труда", unit: "чел.-ч", quantity: 40, rate: 0, rateMissing: true, isWorkItem: false, laborHours: 40, sourceWorkName: "Окраска стен" },
+      { id: "zt2", code: "ЗТ", name: "Затраты труда машинистов", unit: "чел.-ч", quantity: 15, rate: 0, rateMissing: true, isWorkItem: false, laborHours: 15, sourceWorkName: "Окраска стен" },
+    ], 100);
+    expect(repeated).toEqual({ hours: 55, amount: 5500 });
+
+    const directoryWithoutTariff = customerWorkNormLabor([
+      { id: "door", costRole: "customer_source", code: "10-01-047-01", name: "Установка дверей", unit: "100 м2", quantity: 2, rate: 500, rateMissing: false, rateBasis: "directory", isWorkItem: true, laborHours: 80, sourceSectionName: "Раздел" },
+    ], 0);
+    expect(directoryWithoutTariff).toEqual({ hours: 0, amount: 1000 });
+    const hoursWithoutTariff = customerWorkNormLabor([
+      { id: "floor", costRole: "customer_source", code: "11-01-015-01", name: "Устройство полов", unit: "100 м2", quantity: 2, rate: 0, rateMissing: false, isWorkItem: true, laborHours: 10, sourceSectionName: "Раздел" },
+    ], 0);
+    expect(hoursWithoutTariff).toEqual({ hours: 0, amount: 0 });
   });
 });

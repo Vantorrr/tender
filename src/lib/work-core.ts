@@ -3,7 +3,7 @@
  * A customer estimate is a source, not the calculation.
  * Missing numbers stay unmarked as a price: the line says what is missing.
  */
-import { placeStagePhases, workTypeHint, type WorkType } from "@/lib/commercial-packages";
+import { matchSiteWorkKind, placeStagePhases, workTypeHint, type WorkType } from "@/lib/commercial-packages";
 import { DURATION_NO_NORM_NOTE } from "@/lib/estimate-stages";
 import type { CalcPosition, GprStage, GprStageResource, MoneyPayment } from "@/lib/types";
 
@@ -137,7 +137,8 @@ function phaseOf(name: string, section = "", code = ""): (typeof PHASES)[number]
   // Demolition, earth and bases still come from the name.
   const prepByWord = fromName?.id === "prep" && /подготов|расчист|мобилиз/iu.test(head) && !DEMOLITION_WORD.test(head);
   if (fromName && fromName.id !== "finish" && !prepByWord) return fromName;
-  if (DEMOLITION_WORD.test(head) || DEMOLITION_WORD.test(section)) return PHASES[0]!;
+  // The row name decides demolition. The same word in the section does not.
+  if (DEMOLITION_WORD.test(head)) return PHASES[0]!;
   if (/кровл|акз|антикор|окраск|покраск/iu.test(head) || FLOOR_WORD.test(head)) return PHASES[4]!;
   const chapter = gesnChapter(code);
   const fromChapter = chapter ? PHASES.find((phase) => phase.id === CHAPTER_PHASE[chapter]) : undefined;
@@ -209,13 +210,17 @@ export function gesnChapter(code: string): string | null {
 }
 
 function hoursPerUnit(name: string, section: string, base: string, code: string): number {
-  const text = `${name} ${section}`;
-  if (DEMOLITION_WORD.test(text)) return CHAPTER_HOURS["46"]?.[base] ?? 0;
+  // Cipher and the row name come before the section. «Демонтаж» in the section
+  // must not price a floor, paint or roof line as chapter 46.
+  if (DEMOLITION_WORD.test(name)) return CHAPTER_HOURS["46"]?.[base] ?? 0;
   const chapter = gesnChapter(code);
   const fromChapter = chapter ? CHAPTER_HOURS[chapter]?.[base] : undefined;
   if (fromChapter && fromChapter > 0) return fromChapter;
-  const row = KEYWORD_HOURS.find((item) => item.match.test(text));
-  return row?.perUnit[base] ?? 0;
+  const fromName = KEYWORD_HOURS.find((item) => item.match.test(name));
+  const nameHours = fromName?.perUnit[base] ?? 0;
+  if (nameHours > 0) return nameHours;
+  const fromSection = KEYWORD_HOURS.find((item) => item.match !== DEMOLITION_WORD && item.match.test(section));
+  return fromSection?.perUnit[base] ?? 0;
 }
 
 /** Hours from the trade table. Zero means this name, cipher and unit have no aggregated norm. */
@@ -226,6 +231,97 @@ export function aggregateLaborHours(name: string, section: string, unit: string,
   const per = hoursPerUnit(name, section, measured.base, code);
   if (!(per > 0)) return 0;
   return roundMoney(Math.abs(quantity) * measured.multiplier * per);
+}
+
+type NormLaborRow = Pick<CalcPosition, "id" | "name" | "code" | "unit" | "quantity" | "isWorkItem" | "costRole" | "sourceSectionName" | "sourceWorkName" | "laborHours" | "rate" | "rateMissing" | "rateBasis" | "resourceKind">;
+
+function personHours(row: Pick<NormLaborRow, "laborHours" | "unit" | "quantity">): number {
+  if ((row.laborHours ?? 0) > 0) return row.laborHours ?? 0;
+  if (hourUnit(row.unit) && /чел/iu.test(row.unit)) return Math.abs(row.quantity);
+  return 0;
+}
+
+/**
+ * The work's own hours, or the чел.-ч rows nested under the same work name.
+ * A nested row is claimed once: repeated estimate names must not add that pool again,
+ * and a later row with the same name must not also take the chapter norm.
+ */
+function statedWorkHours(
+  row: NormLaborRow,
+  rows: NormLaborRow[],
+  claimed: Set<string>,
+): { hours: number; poolAlreadyUsed: boolean } {
+  const own = personHours(row);
+  if (own > 0) return { hours: own, poolAlreadyUsed: false };
+  const name = (row.sourceWorkName || row.name).trim();
+  if (!name) return { hours: 0, poolAlreadyUsed: false };
+  let hours = 0;
+  let sawClaimed = false;
+  for (const other of rows) {
+    if (other.id === row.id || other.isWorkItem) continue;
+    if ((other.sourceWorkName || "").trim() !== name) continue;
+    const part = personHours(other);
+    if (!(part > 0)) continue;
+    if (claimed.has(other.id)) {
+      sawClaimed = true;
+      continue;
+    }
+    claimed.add(other.id);
+    hours += part;
+  }
+  return { hours, poolAlreadyUsed: hours === 0 && sawClaimed };
+}
+
+function ownWorkAmount(row: NormLaborRow): number {
+  if (!(row.rate > 0) || row.rateMissing) return 0;
+  if (!Number.isFinite(row.quantity) || row.quantity === 0) return 0;
+  return roundMoney(Math.abs(row.quantity) * row.rate);
+}
+
+/**
+ * Labor of customer-source works that have no company labor line.
+ * Same order as the work quote: a directory rate, then stated hours, then the chapter norm.
+ * A customer price on the line is not copied into the official cost. Drilling and pipe stay on their own schedule.
+ * Hour amounts use the bare person-hour rate; the district fold is applied later.
+ */
+export function customerWorkNormLabor(
+  rows: NormLaborRow[],
+  personHourRate: number,
+): { hours: number; amount: number } {
+  const tariff = personHourRate > 0 ? personHourRate : 0;
+  const claimed = new Set<string>();
+  let hours = 0;
+  let amount = 0;
+  for (const row of rows) {
+    if (row.costRole !== "customer_source" || !row.isWorkItem) continue;
+    const kind = matchSiteWorkKind(row.name);
+    if (kind === "drilling" || kind === "pipe") continue;
+    // A directory amount does not depend on the personnel tariff.
+    const priced = row.rateBasis ? ownWorkAmount(row) : 0;
+    if (priced > 0) {
+      amount += priced;
+      continue;
+    }
+    const stated = statedWorkHours(row, rows, claimed);
+    if (stated.hours > 0) {
+      if (tariff > 0) {
+        hours += stated.hours;
+        amount += roundMoney(stated.hours * tariff);
+      }
+      continue;
+    }
+    if (stated.poolAlreadyUsed) continue;
+    if (!(tariff > 0)) continue;
+    // A customer price on the line stays in the reference reprice. Chapter hours
+    // must not replace it or the screen stops showing that reprice.
+    if (row.rate > 0) continue;
+    const norm = aggregateLaborHours(row.name, row.sourceSectionName ?? "", row.unit, row.quantity, row.code);
+    if (norm > 0) {
+      hours += norm;
+      amount += roundMoney(norm * tariff);
+    }
+  }
+  return { hours: roundMoney(hours), amount: roundMoney(amount) };
 }
 
 function roundMoney(value: number): number {
@@ -426,19 +522,39 @@ function durationFromHours(hours: number, crew: number, shiftHours: number, shif
  * A single output shift or a ГЭСН cipher on an otherwise dateless estimate is not enough:
  * those dumps are packaged into phases.
  */
-function stageIsNormativeMark(stage: Pick<GprStage, "durationBasis" | "benchmarkSource" | "durationNote">): boolean {
+function stageIsNormativeMark(
+  stage: Pick<GprStage, "durationBasis" | "benchmarkSource" | "durationNote" | "durationDays">,
+  undatedLaborHours: boolean,
+): boolean {
   const source = stage.benchmarkSource ?? "";
   const note = stage.durationNote ?? "";
   if (stage.durationBasis === "site_daily") return true;
-  if (source.startsWith("Нормативные часы")) return true;
   if (/88-127|0-68|ЕНиР/u.test(source)) return true;
-  if (note.includes("Нужна бригада")) return true;
+  // A machine-hour line with no fleet stays its own stage.
+  if (/машин/u.test(note)) return true;
+  const dated = (stage.durationDays ?? 0) > 0;
+  if (dated && (source.startsWith("Нормативные часы") || note.includes("Нужна бригада"))) return true;
+  // Creating a graph keeps a file-hour line as its own stage. Recalculate does not:
+  // undated «Нужна бригада» on a general-construction sheet is not a schedule.
+  if (undatedLaborHours && (source.startsWith("Нормативные часы") || note.includes("Нужна бригада"))) return true;
   return false;
 }
 
-export function isNormativeSchedule(stages: Array<Pick<GprStage, "durationBasis" | "benchmarkSource" | "durationNote" | "durationDays">>): boolean {
+export function isNormativeSchedule(
+  stages: Array<Pick<GprStage, "durationBasis" | "benchmarkSource" | "durationNote" | "durationDays"> & { name?: string; sectionName?: string }>,
+  opts?: { undatedLaborHours?: boolean },
+): boolean {
   if (!stages.length) return false;
-  const marked = stages.filter((stage) => stageIsNormativeMark(stage)).length;
+  const undatedLaborHours = opts?.undatedLaborHours !== false;
+  // Drilling and pulp stay line-by-line even when the day count is only on part of the lines.
+  if (stages.some((stage) => {
+    const source = stage.benchmarkSource ?? "";
+    if (stage.durationBasis === "site_daily") return true;
+    if (/88-127|0-68|ЕНиР/u.test(source)) return true;
+    const kind = matchSiteWorkKind(`${stage.sectionName ?? ""} ${stage.name ?? ""}`);
+    return kind === "drilling" || kind === "pipe";
+  })) return true;
+  const marked = stages.filter((stage) => stageIsNormativeMark(stage, undatedLaborHours)).length;
   if (marked / stages.length >= 0.5) return true;
   const dated = stages.filter((stage) => (stage.durationDays ?? 0) > 0).length;
   return dated / stages.length >= 0.5;
