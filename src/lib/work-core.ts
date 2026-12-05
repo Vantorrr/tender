@@ -91,7 +91,7 @@ function subcontractLine(name: string, code = ""): boolean {
   return isPriceListLine(name, code) || /субподряд|услуг[аи]\s+сторон|аренда\s+(?:техник|механизм)/iu.test(name);
 }
 
-function phaseOf(name: string, section = ""): { id: string; title: string; rank: number } {
+function phaseOf(name: string, section = ""): (typeof PHASES)[number] {
   const head = name.split(":")[0] ?? name;
   if (/покрыти|отделк|окраск|покраск|кровл/iu.test(head)) return PHASES[4]!;
   if (/основан|подушк|подсып|щебен|геотекстил/iu.test(head)) return PHASES[2]!;
@@ -400,7 +400,11 @@ export function purchaseMaterials(input: {
       bucket.stageQty = roundMoney(bucket.stageQty + resource.quantity);
       const needBy = stage.start || null;
       if (needBy && (!bucket.needBy || needBy < bucket.needBy)) bucket.needBy = needBy;
-      if (resource.sourceKey) sourceBucket.set(resource.sourceKey, key);
+      const keys = new Set<string>([
+        ...(resource.sourceKey ? [resource.sourceKey] : []),
+        ...(resource.sourceKeys ?? []),
+      ]);
+      for (const sourceKey of keys) sourceBucket.set(sourceKey, key);
     }
   }
   for (const row of input.positions ?? []) {
@@ -443,13 +447,32 @@ function dateParts(iso: string): { week: number; month: number } {
   return { week, month };
 }
 
-/** Advance percent in the same sentence as «аванс». A later VAT, penalty or retention rate is not the advance. */
+const ADVANCE_WORD = /аванс(?:ировани\p{L}*|овыми|овых|овые|ового|овому|овым|овом|овая|овой|овую|овое|овый|ами|ах|ов|ом|ая|ую|ое|ые|а|у|е)?/iu;
+
+/** Words that may sit between «аванс» and its percent. Anything else is doubt, and then there is no advance. */
+function advanceGapIsClear(gap: string): boolean {
+  const rest = gap
+    .replace(/в\s+течение\s+\d+(?:[.,]\d+)?(?:\s+\p{L}+){0,2}\s*(?:дн\p{L}*|сут\p{L}*)/giu, " ")
+    .replace(/в\s+размере/giu, " ")
+    .replace(/составляет|равен|равна|равно|не\s+более/giu, " ")
+    .replace(/плат[её]ж\p{L}*/giu, " ")
+    .replace(/по\s+договору/giu, " ")
+    .replace(/от\s+(?:цен\p{L}*|стоимост\p{L}*|сумм\p{L}*)/giu, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+  return rest.length === 0;
+}
+
+/** Advance percent in the same sentence as «аванс». VAT, a penalty and any unclear percent are not an advance. */
 function contractAdvancePercent(text: string): number {
-  const pattern = /аванс((?:[^\S\n]*\n[^\S\n]*|[^.!?\n]){0,160}?)(\d+(?:[.,]\d+)?)\s*%/giu;
-  for (const match of text.matchAll(pattern)) {
-    const gap = match[1] ?? "";
-    if (/ндс|пен[яи]|штраф|неусто|удержан|гарант/iu.test(gap)) continue;
-    const percent = Number((match[2] ?? "").replace(",", "."));
+  const sentences = text.split(/(?<=[.!?])\s+|\n\s*\n/u);
+  for (const sentence of sentences) {
+    const word = ADVANCE_WORD.exec(sentence);
+    if (!word) continue;
+    const after = sentence.slice(word.index + word[0].length);
+    const found = /^((?:[^\S\n]*\n[^\S\n]*|[^.!?\n]){0,160}?)(\d+(?:[.,]\d+)?)\s*%/u.exec(after);
+    if (!found || !advanceGapIsClear(found[1] ?? "")) continue;
+    const percent = Number((found[2] ?? "").replace(",", "."));
     if (percent > 0 && percent <= 100) return percent;
   }
   return 0;

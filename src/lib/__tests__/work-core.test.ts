@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { mergeStageResources } from "@/lib/resource-merge";
 import {
   buildWorkQuote,
   isNormativeSchedule,
@@ -86,7 +87,7 @@ describe("work core", () => {
       benchmarkSource: "Нормативные часы сметы",
     }];
     expect(isNormativeSchedule(normative)).toBe(true);
-    expect(isNormativeSchedule([{ id: "a", name: "Ремонт", start: "2026-12-04", end: "2026-12-04", sequence: 1, durationBasis: "unconfirmed" }])).toBe(false);
+    expect(isNormativeSchedule([{ durationBasis: "unconfirmed" }])).toBe(false);
 
     const payments = planCashEvents({
       stages: [{
@@ -131,6 +132,18 @@ describe("work core", () => {
       quoteTotal: 1000,
     });
     expect(advanceBeforeVat.find((row) => row.origin === "contract")).toMatchObject({ amount: 300 });
+    const daysThenPercent = planCashEvents({
+      stages: [{ id: "a", name: "Работы", start: "2026-12-04" }],
+      contractText: "Подрядчику перечисляется аванс в течение 10 дней 30%.",
+      quoteTotal: 1000,
+    });
+    expect(daysThenPercent.find((row) => row.origin === "contract")).toMatchObject({ amount: 300 });
+    const unclear = planCashEvents({
+      stages: [{ id: "a", name: "Работы", start: "2026-12-04" }],
+      contractText: "Аванс по графику, индекс 15%. Пеня 0,1% за день.",
+      quoteTotal: 1000,
+    });
+    expect(unclear.some((row) => row.origin === "contract")).toBe(false);
   });
 
   it("does not price the same labor hours twice and keeps a second purchase of the same material", () => {
@@ -163,5 +176,20 @@ describe("work core", () => {
       positions: [{ id: "paint-a", code: "М", name: "Краска", unit: "кг", quantity: 40, rate: 0, resourceKind: "material" }],
     });
     expect(copied.find((row) => row.name === "Краска")?.quantity).toBe(40);
+
+    const folded = mergeStageResources([
+      { id: "r1", sourceKey: "paint-a", kind: "material", name: "Краска", unit: "кг", quantity: 40 },
+      { id: "r2", sourceKey: "paint-b", kind: "material", name: "Краска", unit: "кг", quantity: 15 },
+    ]);
+    expect(folded[0]?.sourceKeys).toEqual(["paint-a", "paint-b"]);
+    const withOtherWork = purchaseMaterials({
+      stages: [{ name: "Отделка", start: "2026-12-10", resources: folded }],
+      positions: [
+        { id: "paint-a", code: "М", name: "Краска", unit: "кг", quantity: 40, rate: 0, resourceKind: "material" },
+        { id: "paint-b", code: "М", name: "Краска", unit: "кг", quantity: 15, rate: 0, resourceKind: "material" },
+        { id: "paint-c", code: "М", name: "Краска", unit: "кг", quantity: 7, rate: 0, resourceKind: "material", sourceWorkName: "Другая работа" },
+      ],
+    });
+    expect(withOtherWork.find((row) => row.name === "Краска")?.quantity).toBe(62);
   });
 });

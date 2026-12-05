@@ -674,6 +674,8 @@ export interface GprStageResource {
   id: string;
   /** Stable source row key used to make client workbook imports repeatable. */
   sourceKey?: string;
+  /** Every estimate row folded into this resource. The first one is also sourceKey. */
+  sourceKeys?: string[];
   kind: "labor" | "equipment" | "material" | "bus" | "other";
   name: string;
   quantity: number;

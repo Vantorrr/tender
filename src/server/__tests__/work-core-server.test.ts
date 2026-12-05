@@ -4,7 +4,9 @@ import {
   createManualProcurement,
   createProcurementSchedule,
   ensureProcurementChain,
+  recalculateGprSchedule,
   sendProcurementToCalculation,
+  updateCalculation,
 } from "@/server/repo";
 import "./setup";
 
@@ -73,7 +75,33 @@ describe("work core on a procurement", () => {
     expect(paint?.resources?.some((resource) => /Прейскурант|Возврат/.test(resource.name))).toBe(false);
     const money = saved.moneyPlans.find((item) => item.procurementId === created.id)!;
     expect(money.payments.some((payment) => payment.origin === "contract" && payment.type === "avans")).toBe(true);
+    expect(money.payments.some((payment) => payment.origin === "gpr" && payment.amount === finish?.amount)).toBe(true);
     expect(money.payments.some((payment) => /Прейскурант|Возврат/.test(payment.title))).toBe(false);
+
+    updateCalculation("u-ruk", draft.id, {
+      positions: draft.positions.map((position) => position.laborHours === 132 ? { ...position, laborHours: 10, quantity: 10 } : position),
+    });
+    const quoted = readAppData().calculations.find((item) => item.id === draft.id)!;
+    expect(quoted.workQuote?.lines.find((line) => line.name === "Покрытия и отделка")?.amount).toBe(10 * (quoted.resourceScheduleParams?.personHourRate ?? 0));
+
+    mutateAppData((data) => {
+      const plan = data.moneyPlans.find((item) => item.procurementId === created.id)!;
+      plan.payments = [{ id: "stale", type: "spisanie", title: "Старый расход", amount: 1, date: "2026-12-04", week: 49, month: 12, origin: "gpr" }];
+      return data;
+    });
+    recalculateGprSchedule("u-ruk", schedule.id);
+    const rebuilt = readAppData().moneyPlans.find((item) => item.procurementId === created.id)!.payments;
+    expect(rebuilt.some((payment) => payment.id === "stale")).toBe(false);
+    expect(rebuilt.some((payment) => payment.origin === "contract" && payment.type === "avans")).toBe(true);
+    expect(rebuilt.some((payment) => payment.origin === "gpr" && payment.amount === 10 * (quoted.resourceScheduleParams?.personHourRate ?? 0))).toBe(true);
+
+    mutateAppData((data) => {
+      const plan = data.moneyPlans.find((item) => item.procurementId === created.id)!;
+      plan.payments = [{ id: "keep", type: "spisanie", title: "Корректировка", amount: 7, date: "2026-12-06", week: 49, month: 12, origin: "manual" }];
+      return data;
+    });
+    recalculateGprSchedule("u-obj", schedule.id);
+    expect(readAppData().moneyPlans.find((item) => item.procurementId === created.id)!.payments.map((payment) => payment.id)).toEqual(["keep"]);
   });
 
   it("does not rewrite the money plan for a role without the money section", () => {
