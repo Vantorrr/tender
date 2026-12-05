@@ -121,6 +121,13 @@ import { randomBytes } from "node:crypto";
 import { economicsFromVolumes } from "@/lib/economics-from-rates";
 import { ensureStageResources } from "@/lib/gpr-resources";
 import {
+  buildWorkQuote,
+  isNormativeSchedule,
+  isPriceListLine,
+  packageLooseWorks,
+  planCashEvents,
+} from "@/lib/work-core";
+import {
   gprCoveredDays,
   linkEstimateWorksToStages,
   productionEntriesFromGpr as deriveProductionEntriesFromGpr,
@@ -3216,21 +3223,59 @@ export function createProcurementSchedule(
     const stampAuthor = (stages: GprStage[]) => stages.map((stage) => ({ ...stage, createdBy: stage.createdBy ?? actorId }));
     const hints = normHoursFromProcurementFiles(data, procurement.id, draft?.positions ?? []);
     const derived = stampAuthor(buildDraftStagesFromEstimate(draft?.positions ?? [], now, period, calendar, hints));
+    const anchor = period?.start ?? now.slice(0, 10);
+    const packed = derived.length && !isNormativeSchedule(derived)
+      ? stampAuthor(packageLooseWorks({
+          positions: draft?.positions ?? [],
+          anchor,
+          weekendDays: calendar?.weekendDays ?? [],
+          shiftsPerDay: calendar?.shiftsPerDay ?? 2,
+          hoursPerShift: calendar?.hoursPerShift ?? 11,
+        }))
+      : [];
+    const nextStages = packed.length ? packed : derived;
+    const syncCash = (stages: GprStage[]) => {
+      if (!procurement.moneyId) return;
+      const plan = data.moneyPlans.find((item) => item.id === procurement.moneyId);
+      if (!plan) return;
+      const quote = data.calculations.find((item) => item.id === procurement.calculationId);
+      const contractText = data.documents
+        .filter((document) => document.procurementId === procurement.id)
+        .map((document) => [document.analyticalNote, uploadedDocumentText(document.fileName, document.storedPath)].join("\n"))
+        .join("\n");
+      const fact = data.planFacts.find((item) => item.id === procurement.planFactId);
+      plan.payments = planCashEvents({
+        stages,
+        personHourRate: quote?.resourceScheduleParams?.personHourRate ?? 0,
+        contractText,
+        quoteTotal: (quote?.workQuote?.lines ?? []).reduce((sum, line) => sum + (line.amount ?? 0), 0),
+        production: (fact?.entries ?? []).map((entry) => ({ workName: entry.workName, fact: entry.fact, plan: entry.plan })),
+        manual: plan.payments,
+      });
+      plan.updatedAt = now;
+    };
+    const stageNotes = (stages: GprStage[]) => packed.length
+      ? [
+          "График укрупнён по видам работ: подготовка → земляные → основания → конструкции → покрытия → благоустройство.",
+          "Бригада, техника и транспорт — ресурсы этапа, а не строки графика.",
+          stages.some((stage) => stage.durationBasis === "unconfirmed")
+            ? "Где нет трудоёмкости или бригады, длительность не назначена."
+            : "Длительность = ceil(часы / (бригада × часы смены × смены)).",
+        ]
+      : [...commercialScheduleNotes(derived), estimateStageBalance(draft?.positions ?? [], derived), manualDraftRowsNote(draft?.positions ?? [])].filter((note): note is string => Boolean(note));
     const existing = procurement.gprId ? data.schedules.find((item) => item.id === procurement.gprId) : undefined;
     const replaceWithOutput = existing
-      && derived.length > 0
+      && nextStages.length > 0
       && (isNavigationStub(existing) || (opts?.replaceUntagged && !scheduleHasRealDuration(existing)));
     if (replaceWithOutput && existing) {
-      existing.stages = stampAuthor(derived);
+      existing.stages = nextStages;
+      syncCash(nextStages);
       existing.calculationId = procurement.calculationId;
       existing.updatedAt = now;
       if (!existing.deadline && period) existing.deadline = period;
       if (opts?.replaceUntagged && calendar) existing.calendar = calendar;
       else if (!existing.calendar && calendar) existing.calendar = calendar;
-      existing.assumptions = withMissingDatesNote(
-        [...commercialScheduleNotes(derived), estimateStageBalance(draft?.positions ?? [], derived), manualDraftRowsNote(draft?.positions ?? [])].filter((note): note is string => Boolean(note)),
-        Boolean(period),
-      );
+      existing.assumptions = withMissingDatesNote(stageNotes(nextStages), Boolean(period));
       existing.scheduleLogic = "sections-fs-crew";
       outcome = "estimate";
       audit(data, actorId, "update", "gpr", existing.id, "Заготовка графика заменена длительностью по выработке");
@@ -3242,11 +3287,12 @@ export function createProcurementSchedule(
       outcome = "placeholder";
       return data;
     }
-    if (existing) return data;
+    if (existing) {
+      syncCash(existing.stages);
+      return data;
+    }
     const gid = `g-${Date.now()}`;
     const stage1 = `gs-${Date.now()}`;
-    const today = now.slice(0, 10);
-    const anchor = period?.start ?? today;
     const placeholderStages: GprStage[] = [
       ensureStageResources({
         id: stage1,
@@ -3277,19 +3323,20 @@ export function createProcurementSchedule(
       authorId: actorId,
       ...(calendar ? { calendar } : {}),
       ...(period ? { deadline: period } : {}),
-      assumptions: withMissingDatesNote(derived.length
-        ? [...commercialScheduleNotes(derived), estimateStageBalance(draft?.positions ?? [], derived), manualDraftRowsNote(draft?.positions ?? [])].filter((note): note is string => Boolean(note))
+      assumptions: withMissingDatesNote(nextStages.length
+        ? stageNotes(nextStages)
         : [
             "Начальные даты — заготовка на один день. Срок ТЗ по строкам сметы не делится.",
             "Длительность появится, когда в смете есть объём и норма выработки (ОРЧ, труба, бурение, справочники смен).",
             "Состав и количество ресурсов не подтверждены: заполните строки перед использованием итогов",
           ], Boolean(period)),
-      stages: stampAuthor(derived.length ? derived : placeholderStages),
+      stages: nextStages.length ? nextStages : stampAuthor(placeholderStages),
       scheduleLogic: "sections-fs-crew",
       updatedAt: now,
     });
     procurement.gprId = gid;
-    outcome = derived.length ? "estimate" : "placeholder";
+    if (nextStages.length) syncCash(nextStages);
+    outcome = nextStages.length ? "estimate" : "placeholder";
     audit(data, actorId, "create", "gpr", gid, "График создан отдельной кнопкой");
     return data;
   });
@@ -3372,7 +3419,17 @@ export function recalculateGprSchedule(actorId: string, scheduleId: string) {
     if (profileCalendar) schedule.calendar = profileCalendar;
     const hints = procurement ? normHoursFromProcurementFiles(data, procurement.id, draft?.positions ?? []) : [];
     const derived = draft ? buildDraftStagesFromEstimate(draft.positions ?? [], now, period ?? null, calendar, hints) : [];
-    const rebuilt = derived.length ? mergeGprManualEdits(derived, schedule.stages) : schedule.stages.map((stage) => ({ ...stage }));
+    const anchor = (period && "start" in period ? period.start : null) ?? schedule.deadline?.start ?? now.slice(0, 10);
+    const fresh = derived.length && !isNormativeSchedule(derived)
+      ? packageLooseWorks({
+          positions: draft?.positions ?? [],
+          anchor,
+          weekendDays: calendar?.weekendDays ?? [],
+          shiftsPerDay: calendar?.shiftsPerDay ?? 2,
+          hoursPerShift: calendar?.hoursPerShift ?? 11,
+        })
+      : derived;
+    const rebuilt = fresh.length ? mergeGprManualEdits(fresh, schedule.stages) : schedule.stages.map((stage) => ({ ...stage }));
     schedule.stages = repositionByDependencies(rebuilt, calendar?.weekendDays ?? []).map((stage, index) => ({
       ...stage,
       sequence: index + 1,
@@ -3993,6 +4050,23 @@ export function sendProcurementToCalculation(
     } else {
       const staleModel = Boolean(previous && (modelWroteAnalyticalNote(previous) || previous.memoStale));
       p.analytics = localNoteAnalytics(rebuilt, scheduleDocs, staleModel);
+    }
+
+    const draftCalc = draftId ? data.calculations.find((item) => item.id === draftId) : undefined;
+    if (draftCalc && draftCalc.kind !== "customer_original") {
+      const customerRateById = new Map<string, number>();
+      for (const { position } of allEstimatePositions) {
+        if (typeof position.rate === "number" && position.rate > 0) customerRateById.set(position.id, position.rate);
+      }
+      draftCalc.workQuote = buildWorkQuote(
+        draftCalc.positions.map((position) => ({
+          ...position,
+          customerRate: customerRateById.get(position.sourcePositionId ?? "")
+            ?? customerRateById.get(position.id.replace(/^draft-/, ""))
+            ?? 0,
+        })),
+        { personHourRate: draftCalc.resourceScheduleParams?.personHourRate ?? 0 },
+      );
     }
 
     audit(
@@ -5372,6 +5446,7 @@ export function generateProcurementMaterialManifest(actorId: string, procurement
     for (const stage of schedule?.stages ?? []) {
       for (const resource of stage.resources ?? []) {
         if (resource.kind !== "material" || !Number.isFinite(resource.quantity) || resource.quantity <= 0) continue;
+        if (isPriceListLine(resource.name)) continue;
         gprKeys.add(manifestSourceKey(resource.name, resource.unit, stage.name));
         rows.push({ name: resource.name.trim(), unit: resource.unit || "шт", quantity: resource.quantity, workName: stage.name, needBy: stage.end, source: "gpr" });
       }
@@ -5379,6 +5454,7 @@ export function generateProcurementMaterialManifest(actorId: string, procurement
     for (const doc of docs) {
       for (const position of doc.estimatePositions ?? []) {
         if (position.isWorkItem || position.resourceKind !== "material" || !Number.isFinite(position.quantity) || position.quantity <= 0) continue;
+        if (isPriceListLine(position.name, position.code)) continue;
         const stage = (schedule?.stages ?? []).find((item) =>
           (position.workName && normalizeSupplierTerm(item.name) === normalizeSupplierTerm(position.workName)) ||
           (position.sectionName && item.sectionName && normalizeSupplierTerm(item.sectionName) === normalizeSupplierTerm(position.sectionName))
@@ -5400,8 +5476,8 @@ export function generateProcurementMaterialManifest(actorId: string, procurement
       } else merged.set(key, { ...row, name: bareMaterialName(row.name), quantity: signed });
     }
     for (const row of merged.values()) {
-      if (Math.abs(row.quantity) < 1e-9) continue;
-      const materialName = row.quantity < 0 ? `Возврат: ${row.name}` : row.name;
+      if (!(row.quantity > 1e-9)) continue;
+      const materialName = row.name;
       const qtyNeed = Math.abs(row.quantity);
       const existing = data.supplyRequests.find((item) => item.procurementId === procurementId &&
         manifestMaterialKey(item.materialName, item.unit) === manifestMaterialKey(materialName, row.unit) &&

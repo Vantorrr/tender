@@ -1,0 +1,502 @@
+/**
+ * Work quote, packaged schedule, purchase list and cash plan.
+ * A customer estimate is a source, not the calculation.
+ * Missing numbers stay unmarked as a price: the line says what is missing.
+ */
+import { placeStagePhases, workTypeHint, type WorkType } from "@/lib/commercial-packages";
+import { DURATION_NO_NORM_NOTE } from "@/lib/estimate-stages";
+import type { CalcPosition, GprStage, GprStageResource, MoneyPayment } from "@/lib/types";
+
+export type CostOrigin = "own_norm" | "general_norm" | "subcontract" | "estimate" | "unpriced";
+
+export const COST_ORIGIN_LABEL: Record<CostOrigin, string> = {
+  own_norm: "своя норма",
+  general_norm: "общестрой норма",
+  subcontract: "субподряд",
+  estimate: "оценка",
+  unpriced: "нет цены",
+};
+
+export interface WorkQuoteLine {
+  id: string;
+  phase: string;
+  name: string;
+  unit: string;
+  quantity: number;
+  rate: number | null;
+  amount: number | null;
+  origin: CostOrigin;
+  note: string;
+  sourceCount: number;
+}
+
+export interface WorkQuote {
+  lines: WorkQuoteLine[];
+  note: string;
+}
+
+export interface PurchaseMaterial {
+  name: string;
+  unit: string;
+  quantity: number;
+  needBy: string | null;
+  stageName: string;
+}
+
+type SourceRow = Pick<
+  CalcPosition,
+  | "id"
+  | "code"
+  | "name"
+  | "unit"
+  | "quantity"
+  | "rate"
+  | "rateMissing"
+  | "rateBasis"
+  | "isWorkItem"
+  | "resourceKind"
+  | "laborHours"
+  | "sourceSectionName"
+  | "sourceWorkName"
+  | "sourcePositionId"
+> & { customerRate?: number };
+
+const PHASES: Array<{ id: string; title: string; rank: number; types: WorkType[] }> = [
+  { id: "prep", title: "Подготовка", rank: 0, types: ["prep"] },
+  { id: "earth", title: "Земляные работы", rank: 1, types: ["earth", "drilling"] },
+  { id: "base", title: "Основания", rank: 2, types: ["piles"] },
+  { id: "structure", title: "Конструкции", rank: 3, types: ["formwork", "rebar", "concrete", "install"] },
+  { id: "finish", title: "Покрытия и отделка", rank: 4, types: ["test"] },
+  { id: "landscape", title: "Благоустройство", rank: 5, types: ["backfill", "landscape"] },
+  { id: "other", title: "Прочие работы", rank: 6, types: ["unknown"] },
+];
+
+export function isPriceListLine(name: string, code = ""): boolean {
+  return /прейскурант|прайс-лист|тариф на услуг/iu.test(`${code} ${name}`);
+}
+
+export function isReturnLine(name: string): boolean {
+  return /^возврат\s*:/iu.test(name.trim());
+}
+
+export function isPlaceholderResource(name: string): boolean {
+  return /^(?:бригада\s*[·\-]|указать\s+(?:технику|транспорт|материалы|бригаду))/iu.test(name.trim());
+}
+
+function hourUnit(unit: string): boolean {
+  return /(?:маш|чел|н)\s*[.\u00b7\-]*\s*ч/iu.test(unit);
+}
+
+function subcontractLine(name: string, code = ""): boolean {
+  return isPriceListLine(name, code) || /субподряд|услуг[аи]\s+сторон|аренда\s+(?:техник|механизм)/iu.test(name);
+}
+
+function phaseOf(name: string, section = ""): { id: string; title: string; rank: number } {
+  const head = name.split(":")[0] ?? name;
+  if (/покрыти|отделк|окраск|покраск|кровл/iu.test(head)) return PHASES[4]!;
+  if (/основан|подушк|подсып|щебен|геотекстил/iu.test(head)) return PHASES[2]!;
+  if (/планировк|бульдозер|земл|транше|котлован|выемк|насып/iu.test(head)) return PHASES[1]!;
+  if (/подготов|расчист|демонтаж|разборк|мобилиз/iu.test(head)) return PHASES[0]!;
+  if (/благоустр|рекультивац|озелен/iu.test(head)) return PHASES[5]!;
+  const hint = workTypeHint(name, section);
+  return PHASES.find((phase) => phase.types.includes(hint)) ?? PHASES[6]!;
+}
+
+function roundMoney(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function rowHours(row: SourceRow): number {
+  if ((row.laborHours ?? 0) > 0) return row.laborHours ?? 0;
+  if (hourUnit(row.unit) && /чел/iu.test(row.unit)) return Math.abs(row.quantity);
+  return 0;
+}
+
+function hoursForWork(row: SourceRow, all: SourceRow[]): number {
+  const name = (row.sourceWorkName || row.name).trim();
+  const children = all.filter((other) => other.id !== row.id && (other.sourceWorkName || "").trim() === name);
+  return rowHours(row) + children.reduce((sum, other) => sum + rowHours(other), 0);
+}
+
+function memberAmount(row: SourceRow, personHourRate: number, hours: number): { origin: CostOrigin; amount: number } | null {
+  if (row.rateBasis && row.rate > 0 && !row.rateMissing) {
+    return { origin: "own_norm", amount: roundMoney(Math.abs(row.quantity) * row.rate) };
+  }
+  if (hours > 0 && personHourRate > 0) {
+    return { origin: "general_norm", amount: roundMoney(hours * personHourRate) };
+  }
+  const customer = row.customerRate ?? 0;
+  if (customer > 0 && Number.isFinite(row.quantity) && row.quantity !== 0) {
+    return {
+      origin: subcontractLine(row.name, row.code) ? "subcontract" : "estimate",
+      amount: roundMoney(Math.abs(row.quantity) * customer),
+    };
+  }
+  if (row.rate > 0 && !row.rateMissing && Number.isFinite(row.quantity) && row.quantity !== 0) {
+    return {
+      origin: subcontractLine(row.name, row.code) ? "subcontract" : "estimate",
+      amount: roundMoney(Math.abs(row.quantity) * row.rate),
+    };
+  }
+  return null;
+}
+
+function isWorkRow(row: SourceRow): boolean {
+  if (row.isWorkItem) return true;
+  if (isPlaceholderResource(row.name) || isReturnLine(row.name) || isPriceListLine(row.name, row.code)) return false;
+  if (hourUnit(row.unit)) return false;
+  if (row.resourceKind === "material" || row.resourceKind === "labor" || row.resourceKind === "equipment" || row.resourceKind === "bus") return false;
+  return /^(?:ГЭСН|ФЕР|ТЕР|ЕНИР|ФирЕР)/iu.test(row.code.trim());
+}
+
+function skipNoise(row: SourceRow): boolean {
+  return !row.name.trim() || /^(?:НР|СП)$/iu.test(row.code.trim());
+}
+
+/** One priced line per technological phase. Resource rows stay out of the bill. */
+export function buildWorkQuote(rows: SourceRow[], opts?: { personHourRate?: number }): WorkQuote {
+  const personHourRate = opts?.personHourRate ?? 0;
+  const works = rows.filter((row) => !skipNoise(row) && (isWorkRow(row) || subcontractLine(row.name, row.code)));
+  if (!works.length) {
+    return {
+      lines: [],
+      note: rows.length
+        ? "В документах нет работ: есть только ресурсы, прейскурант или возврат. Расчёт по ним не строится."
+        : "В документах нет распознанных работ. Расчёт не из чего собрать.",
+    };
+  }
+  const groups = new Map<string, { phase: (typeof PHASES)[number]; rows: SourceRow[] }>();
+  for (const row of works) {
+    const phase = subcontractLine(row.name, row.code)
+      ? { id: "sub", title: "Субподряд", rank: 7, types: [] as WorkType[] }
+      : phaseOf(row.name, row.sourceSectionName ?? row.sourceWorkName ?? "");
+    const group = groups.get(phase.id) ?? { phase, rows: [] };
+    group.rows.push(row);
+    groups.set(phase.id, group);
+  }
+  const lines: WorkQuoteLine[] = [...groups.values()]
+    .sort((left, right) => left.phase.rank - right.phase.rank)
+    .map(({ phase, rows: members }) => {
+      const priced = members
+        .map((row) => ({ row, money: memberAmount(row, personHourRate, hoursForWork(row, rows)) }))
+        .filter((item): item is { row: SourceRow; money: { origin: CostOrigin; amount: number } } => item.money != null);
+      const units = new Set(members.map((row) => row.unit.trim()).filter(Boolean));
+      const sameUnit = units.size === 1;
+      const quantity = sameUnit
+        ? roundMoney(members.reduce((sum, row) => sum + Math.abs(row.quantity), 0))
+        : members.length;
+      const unit = sameUnit ? [...units][0]! : "работа";
+      const missing = members.length - priced.length;
+      if (!priced.length) {
+        return {
+          id: `wq-${phase.id}`,
+          phase: phase.title,
+          name: phase.title,
+          unit,
+          quantity,
+          rate: null,
+          amount: null,
+          origin: "unpriced" as const,
+          note: subcontractLine(members[0]?.name ?? "", members[0]?.code ?? "")
+            ? "субподряд: нет ставки, нужна оценка"
+            : "нет цены: нет своей нормы, нет часов ГЭСН/ЕНиР и нет ставки в смете",
+          sourceCount: members.length,
+        };
+      }
+      const amount = roundMoney(priced.reduce((sum, item) => sum + item.money.amount, 0));
+      const origins = [...new Set(priced.map((item) => item.money.origin))];
+      const origin = origins.length === 1 ? origins[0]! : "estimate";
+      const note = [
+        origins.map((item) => COST_ORIGIN_LABEL[item]).join(", "),
+        missing ? `без цены: ${missing} из ${members.length}` : `${members.length} поз.`,
+      ].filter(Boolean).join(" · ");
+      return {
+        id: `wq-${phase.id}`,
+        phase: phase.title,
+        name: phase.title,
+        unit,
+        quantity,
+        rate: quantity > 0 ? roundMoney(amount / quantity) : null,
+        amount,
+        origin,
+        note,
+        sourceCount: members.length,
+      };
+    });
+  const unpriced = lines.filter((line) => line.origin === "unpriced").length;
+  return {
+    lines,
+    note: unpriced
+      ? `Укрупнённые работы: ${lines.length}. Без цены: ${unpriced} — для них нет нормы и нет ставки.`
+      : `Укрупнённые работы: ${lines.length}. У каждой строки указан источник цены.`,
+  };
+}
+
+function durationFromHours(hours: number, crew: number, shiftHours: number, shifts: number): number | null {
+  if (!(hours > 0) || !(crew > 0) || !(shiftHours > 0) || !(shifts > 0)) return null;
+  return Math.ceil(hours / (crew * shiftHours * shifts));
+}
+
+/**
+ * A schedule already priced by output norms, graph-15 hours or a stated crew
+ * stays line-by-line. Pulp and drilling durations are that schedule.
+ */
+export function isNormativeSchedule(stages: Array<Pick<GprStage, "durationBasis" | "benchmarkSource" | "durationNote">>): boolean {
+  return stages.some((stage) => {
+    const source = stage.benchmarkSource ?? "";
+    const note = stage.durationNote ?? "";
+    if (stage.durationBasis === "output_shift" || stage.durationBasis === "site_daily") return true;
+    if (source.startsWith("Нормативные часы")) return true;
+    if (/88-127|0-68|ЕНиР|ГЭСН/u.test(source)) return true;
+    if (note.includes("Нужна бригада")) return true;
+    return false;
+  });
+}
+
+/** Collapse a flat estimate list into technological phases. Crew and machines are resources. */
+export function packageLooseWorks(input: {
+  positions: SourceRow[];
+  anchor: string;
+  weekendDays: number[];
+  shiftsPerDay: number;
+  hoursPerShift: number;
+}): GprStage[] {
+  const works = input.positions.filter((row) => !skipNoise(row) && isWorkRow(row) && !subcontractLine(row.name, row.code));
+  if (!works.length) return [];
+  const byPhase = new Map<string, { phase: (typeof PHASES)[number]; works: SourceRow[] }>();
+  for (const row of works) {
+    const phase = phaseOf(row.name, row.sourceSectionName ?? "");
+    const group = byPhase.get(phase.id) ?? { phase, works: [] };
+    group.works.push(row);
+    byPhase.set(phase.id, group);
+  }
+  const ordered = [...byPhase.values()].sort((left, right) => left.phase.rank - right.phase.rank);
+  const drafted = ordered.map(({ phase, works: members }) => {
+    const names = new Set(members.map((row) => (row.sourceWorkName || row.name).trim()));
+    const resources: GprStageResource[] = [];
+    let hours = members.reduce((sum, row) => sum + hoursForWork(row, input.positions), 0);
+    let crew = 0;
+    for (const row of input.positions) {
+      if (skipNoise(row) || isPlaceholderResource(row.name) || isPriceListLine(row.name, row.code) || isReturnLine(row.name)) continue;
+      if (row.isWorkItem) continue;
+      const parent = (row.sourceWorkName || row.sourceSectionName || "").trim();
+      if (parent) {
+        const owned = names.has(parent) || members.some((work) => work.name === parent);
+        if (!owned) continue;
+      } else if (phaseOf(row.name, "").id !== phase.id) {
+        continue;
+      }
+      if (hourUnit(row.unit) && (row.resourceKind === "labor" || /чел/iu.test(row.unit))) continue;
+      if (row.resourceKind === "labor" && /чел/iu.test(row.unit)) {
+        crew = Math.max(crew, Math.abs(row.quantity));
+        resources.push({
+          id: `res-${phase.id}-labor-${row.id}`,
+          sourceKey: row.id,
+          kind: "labor",
+          name: row.name,
+          quantity: Math.abs(row.quantity),
+          unit: row.unit || "чел",
+          rate: row.rate > 0 && !row.rateMissing ? row.rate : null,
+          quantityBasis: "count_per_shift",
+        });
+        continue;
+      }
+      if (row.resourceKind === "equipment" || row.resourceKind === "bus") {
+        resources.push({
+          id: `res-${phase.id}-eq-${row.id}`,
+          sourceKey: row.id,
+          kind: row.resourceKind,
+          name: row.name,
+          quantity: Math.abs(row.quantity),
+          unit: row.unit || "маш",
+          rate: row.rate > 0 && !row.rateMissing ? row.rate : null,
+          quantityBasis: hourUnit(row.unit) ? "total_hours" : "uncertain",
+        });
+        continue;
+      }
+      if (row.resourceKind === "material" && row.quantity > 0) {
+        resources.push({
+          id: `res-${phase.id}-mat-${row.id}`,
+          sourceKey: row.id,
+          kind: "material",
+          name: row.name,
+          quantity: row.quantity,
+          unit: row.unit || "шт",
+          rate: row.rate > 0 && !row.rateMissing ? row.rate : null,
+          quantityBasis: "material_qty",
+        });
+      }
+    }
+    const days = durationFromHours(hours, crew, input.hoursPerShift, input.shiftsPerDay);
+    const note = days == null
+      ? hours > 0 && crew <= 0
+        ? "Нужна бригада: часы есть, численность в смете не указана. Длительность не назначена."
+        : DURATION_NO_NORM_NOTE
+      : `Длительность = ceil(чел.-ч / (бригада ${crew} × ${input.hoursPerShift} ч × ${input.shiftsPerDay} смены)) = ${days} дн.`;
+    return {
+      id: `gs-pack-${phase.id}`,
+      name: phase.title,
+      sectionName: phase.title,
+      workName: phase.title,
+      workNames: [...names],
+      start: input.anchor,
+      end: input.anchor,
+      sequence: phase.rank + 1,
+      crewSize: crew,
+      autoCrewSize: crew,
+      durationBasis: days != null ? "output_shift" as const : "unconfirmed" as const,
+      ...(days != null ? { durationDays: days } : {}),
+      ...(hours > 0 ? { laborHours: hours, formulaVolume: hours } : {}),
+      durationNote: note,
+      estimatePositionIds: members.map((row) => row.id),
+      resources,
+      rank: phase.rank,
+    };
+  });
+  const placed = placeStagePhases(
+    input.anchor,
+    input.weekendDays,
+    drafted.map((stage) => ({ phase: stage.rank, durationDays: stage.durationDays ?? null })),
+  );
+  return drafted.map((stage, index) => {
+    const spot = placed[index];
+    const predecessor = spot?.dependsOn;
+    const { rank: _rank, ...rest } = stage;
+    void _rank;
+    return {
+      ...rest,
+      start: spot?.start ?? input.anchor,
+      end: spot?.end ?? input.anchor,
+      ...(predecessor != null ? { dependsOn: drafted[predecessor]?.id, dependencyType: "FS" as const } : {}),
+    };
+  });
+}
+
+/** Materials to buy. Price lists and returns are not a purchase. */
+export function purchaseMaterials(input: {
+  stages?: Array<Pick<GprStage, "name" | "start" | "resources">>;
+  positions?: SourceRow[];
+}): PurchaseMaterial[] {
+  const merged = new Map<string, PurchaseMaterial>();
+  const onStage = new Set<string>();
+  const keyOf = (name: string, unit: string) => `${name.trim().toLocaleLowerCase("ru-RU")}|${unit.trim().toLocaleLowerCase("ru-RU")}`;
+  const add = (name: string, unit: string, quantity: number, needBy: string | null, stageName: string) => {
+    if (!name.trim() || !(quantity > 0)) return;
+    if (isPriceListLine(name) || isReturnLine(name) || isPlaceholderResource(name)) return;
+    const key = keyOf(name, unit);
+    const prev = merged.get(key);
+    if (prev) {
+      prev.quantity = roundMoney(prev.quantity + quantity);
+      if (needBy && (!prev.needBy || needBy < prev.needBy)) prev.needBy = needBy;
+      return;
+    }
+    merged.set(key, { name: name.trim(), unit: unit || "шт", quantity: roundMoney(quantity), needBy, stageName });
+  };
+  for (const stage of input.stages ?? []) {
+    for (const resource of stage.resources ?? []) {
+      if (resource.kind !== "material") continue;
+      if (isPriceListLine(resource.name) || isReturnLine(resource.name) || isPlaceholderResource(resource.name)) continue;
+      onStage.add(keyOf(resource.name, resource.unit));
+      add(resource.name, resource.unit, resource.quantity, stage.start || null, stage.name);
+    }
+  }
+  for (const row of input.positions ?? []) {
+    if (row.resourceKind !== "material" || row.isWorkItem) continue;
+    if (onStage.has(keyOf(row.name, row.unit))) continue;
+    add(row.name, row.unit, row.quantity, null, row.sourceWorkName || row.sourceSectionName || "");
+  }
+  return [...merged.values()];
+}
+
+function dateParts(iso: string): { week: number; month: number } {
+  const date = new Date(`${iso}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return { week: 1, month: 1 };
+  const month = date.getUTCMonth() + 1;
+  const start = Date.UTC(date.getUTCFullYear(), 0, 1);
+  const week = Math.max(1, Math.ceil((date.getTime() - start) / 604800000));
+  return { week, month };
+}
+
+export function planCashEvents(input: {
+  stages: Array<Pick<GprStage, "id" | "name" | "start" | "resources" | "planVolume">>;
+  personHourRate?: number;
+  contractText?: string;
+  quoteTotal?: number;
+  production?: Array<{ workName: string; fact: number; plan: number }>;
+  manual?: MoneyPayment[];
+}): MoneyPayment[] {
+  const manual = (input.manual ?? []).filter((payment) => payment.origin == null || payment.origin === "manual");
+  const auto: MoneyPayment[] = [];
+  const personHourRate = input.personHourRate ?? 0;
+  input.stages.forEach((stage, stageIndex) => {
+    const date = stage.start || new Date().toISOString().slice(0, 10);
+    for (const resource of stage.resources ?? []) {
+      if (isPlaceholderResource(resource.name) || isPriceListLine(resource.name) || isReturnLine(resource.name)) continue;
+      if (resource.kind === "labor" && !hourUnit(resource.unit)) continue;
+      if (!(resource.quantity > 0)) continue;
+      let amount: number | null = null;
+      let note = "план ГПР";
+      if (resource.rate != null && resource.rate > 0) {
+        amount = roundMoney(resource.quantity * resource.rate);
+        note = "план ГПР · ставка ресурса";
+      } else if (resource.kind === "labor" && hourUnit(resource.unit) && personHourRate > 0) {
+        amount = roundMoney(resource.quantity * personHourRate);
+        note = "план ГПР · общестрой норма, чел.-ч";
+      }
+      if (amount == null || !(amount > 0)) continue;
+      const parts = dateParts(date);
+      auto.push({
+        id: `pay-gpr-${stageIndex}-${resource.id}`,
+        type: "spisanie",
+        title: `Расход: ${resource.name}`,
+        amount,
+        date,
+        week: parts.week,
+        month: parts.month,
+        note: `${note} · ${stage.name}`,
+        origin: "gpr",
+      });
+    }
+  });
+  const advance = /аванс\p{L}*[^\d%]{0,24}(\d+(?:[.,]\d+)?)\s*%/iu.exec(input.contractText ?? "");
+  const percent = advance ? Number(advance[1]!.replace(",", ".")) : 0;
+  const total = input.quoteTotal ?? 0;
+  if (percent > 0 && total > 0) {
+    const date = input.stages.find((stage) => stage.start)?.start || new Date().toISOString().slice(0, 10);
+    const parts = dateParts(date);
+    auto.push({
+      id: "pay-contract-advance",
+      type: "avans",
+      title: `Аванс ${percent}% по договору`,
+      amount: roundMoney(total * percent / 100),
+      date,
+      week: parts.week,
+      month: parts.month,
+      note: "условие договора",
+      origin: "contract",
+    });
+  }
+  (input.production ?? []).forEach((entry, index) => {
+    if (!(entry.fact > 0)) return;
+    const stage = input.stages.find((item) => item.name.trim() === entry.workName.trim() || (item.planVolume ?? 0) > 0 && item.name.includes(entry.workName));
+    const rated = stage?.resources?.find((resource) => resource.rate != null && resource.rate > 0 && resource.quantity > 0);
+    if (!rated?.rate) return;
+    const unit = entry.plan > 0 ? rated.rate * (rated.quantity / entry.plan) : rated.rate;
+    const amount = roundMoney(entry.fact * unit);
+    if (!(amount > 0)) return;
+    const date = stage?.start || new Date().toISOString().slice(0, 10);
+    const parts = dateParts(date);
+    auto.push({
+      id: `pay-fact-${index}`,
+      type: "spisanie",
+      title: `Факт: ${entry.workName}`,
+      amount,
+      date,
+      week: parts.week,
+      month: parts.month,
+      note: "факт с площадки",
+      origin: "production",
+    });
+  });
+  return [...auto, ...manual];
+}
