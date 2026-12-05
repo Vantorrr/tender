@@ -118,6 +118,19 @@ describe("work core", () => {
     });
     expect(withDays.find((row) => row.origin === "contract")).toMatchObject({ amount: 200 });
     expect(withDays.find((row) => row.title === "Расход: Труд")).toMatchObject({ amount: 1000, origin: "gpr" });
+
+    const vatAfter = planCashEvents({
+      stages: [{ id: "a", name: "Работы", start: "2026-12-04" }],
+      contractText: "Аванс выплачивается после акта. НДС 20%. Неустойка 0,1% за день.",
+      quoteTotal: 1000,
+    });
+    expect(vatAfter.some((row) => row.origin === "contract")).toBe(false);
+    const advanceBeforeVat = planCashEvents({
+      stages: [{ id: "a", name: "Работы", start: "2026-12-04" }],
+      contractText: "НДС 20%. Оплата: аванс 30% от цены. Удержание 5%.",
+      quoteTotal: 1000,
+    });
+    expect(advanceBeforeVat.find((row) => row.origin === "contract")).toMatchObject({ amount: 300 });
   });
 
   it("does not price the same labor hours twice and keeps a second purchase of the same material", () => {
@@ -135,5 +148,20 @@ describe("work core", () => {
       ],
     });
     expect(bought.find((row) => row.name === "Краска")?.quantity).toBe(55);
+
+    const merged = purchaseMaterials({
+      stages: [{ name: "Отделка", start: "2026-12-10", resources: [{ id: "r", sourceKey: "paint-a", kind: "material", name: "Краска", unit: "кг", quantity: 55 }] }],
+      positions: [
+        { id: "paint-a", code: "М", name: "Краска", unit: "кг", quantity: 40, rate: 0, resourceKind: "material" },
+        { id: "paint-b", code: "М", name: "Краска", unit: "кг", quantity: 15, rate: 0, resourceKind: "material" },
+      ],
+    });
+    expect(merged.find((row) => row.name === "Краска")?.quantity).toBe(55);
+
+    const copied = purchaseMaterials({
+      stages: [{ name: "Отделка", start: "2026-12-10", resources: [{ id: "r", kind: "material", name: "Краска", unit: "кг", quantity: 40 }] }],
+      positions: [{ id: "paint-a", code: "М", name: "Краска", unit: "кг", quantity: 40, rate: 0, resourceKind: "material" }],
+    });
+    expect(copied.find((row) => row.name === "Краска")?.quantity).toBe(40);
   });
 });

@@ -381,35 +381,57 @@ export function purchaseMaterials(input: {
   stages?: Array<Pick<GprStage, "name" | "start" | "resources">>;
   positions?: SourceRow[];
 }): PurchaseMaterial[] {
-  const merged = new Map<string, PurchaseMaterial>();
-  const linked = new Set<string>();
+  const buckets = new Map<string, { name: string; unit: string; stageQty: number; linkedQty: number; unlinkedQty: number; needBy: string | null; stageName: string }>();
+  const sourceBucket = new Map<string, string>();
   const keyOf = (name: string, unit: string) => `${name.trim().toLocaleLowerCase("ru-RU")}|${unit.trim().toLocaleLowerCase("ru-RU")}`;
-  const add = (name: string, unit: string, quantity: number, needBy: string | null, stageName: string) => {
-    if (!name.trim() || !(quantity > 0)) return;
-    if (isPriceListLine(name) || isReturnLine(name) || isPlaceholderResource(name)) return;
+  const ensure = (name: string, unit: string, stageName: string) => {
     const key = keyOf(name, unit);
-    const prev = merged.get(key);
-    if (prev) {
-      prev.quantity = roundMoney(prev.quantity + quantity);
-      if (needBy && (!prev.needBy || needBy < prev.needBy)) prev.needBy = needBy;
-      return;
-    }
-    merged.set(key, { name: name.trim(), unit: unit || "шт", quantity: roundMoney(quantity), needBy, stageName });
+    const prev = buckets.get(key);
+    if (prev) return { key, bucket: prev };
+    const bucket = { name: name.trim(), unit: unit || "шт", stageQty: 0, linkedQty: 0, unlinkedQty: 0, needBy: null as string | null, stageName };
+    buckets.set(key, bucket);
+    return { key, bucket };
   };
   for (const stage of input.stages ?? []) {
     for (const resource of stage.resources ?? []) {
-      if (resource.kind !== "material") continue;
+      if (resource.kind !== "material" || !(resource.quantity > 0)) continue;
       if (isPriceListLine(resource.name) || isReturnLine(resource.name) || isPlaceholderResource(resource.name)) continue;
-      if (resource.sourceKey) linked.add(resource.sourceKey);
-      add(resource.name, resource.unit, resource.quantity, stage.start || null, stage.name);
+      const { key, bucket } = ensure(resource.name, resource.unit, stage.name);
+      bucket.stageQty = roundMoney(bucket.stageQty + resource.quantity);
+      const needBy = stage.start || null;
+      if (needBy && (!bucket.needBy || needBy < bucket.needBy)) bucket.needBy = needBy;
+      if (resource.sourceKey) sourceBucket.set(resource.sourceKey, key);
     }
   }
   for (const row of input.positions ?? []) {
-    if (row.resourceKind !== "material" || row.isWorkItem) continue;
-    if (linked.has(row.id) || (row.sourcePositionId != null && linked.has(row.sourcePositionId))) continue;
-    add(row.name, row.unit, row.quantity, null, row.sourceWorkName || row.sourceSectionName || "");
+    if (row.resourceKind !== "material" || row.isWorkItem || !(row.quantity > 0)) continue;
+    if (isPriceListLine(row.name, row.code) || isReturnLine(row.name) || isPlaceholderResource(row.name)) continue;
+    const linked = sourceBucket.get(row.id) ?? (row.sourcePositionId ? sourceBucket.get(row.sourcePositionId) : undefined);
+    if (linked) {
+      const bucket = buckets.get(linked);
+      if (bucket) bucket.linkedQty = roundMoney(bucket.linkedQty + row.quantity);
+      continue;
+    }
+    const { bucket } = ensure(row.name, row.unit, row.sourceWorkName || row.sourceSectionName || "");
+    bucket.unlinkedQty = roundMoney(bucket.unlinkedQty + row.quantity);
   }
-  return [...merged.values()];
+  const rows: PurchaseMaterial[] = [];
+  for (const bucket of buckets.values()) {
+    const alreadyOnStage = bucket.stageQty > 0 ? Math.max(0, roundMoney(bucket.stageQty - bucket.linkedQty)) : 0;
+    const extra = bucket.stageQty > 0
+      ? Math.max(0, roundMoney(bucket.unlinkedQty - alreadyOnStage))
+      : roundMoney(bucket.linkedQty + bucket.unlinkedQty);
+    const quantity = bucket.stageQty > 0 ? roundMoney(bucket.stageQty + extra) : extra;
+    if (!(quantity > 0)) continue;
+    rows.push({
+      name: bucket.name,
+      unit: bucket.unit,
+      quantity,
+      needBy: bucket.stageQty > 0 ? bucket.needBy : null,
+      stageName: bucket.stageName,
+    });
+  }
+  return rows;
 }
 
 function dateParts(iso: string): { week: number; month: number } {
@@ -419,6 +441,18 @@ function dateParts(iso: string): { week: number; month: number } {
   const start = Date.UTC(date.getUTCFullYear(), 0, 1);
   const week = Math.max(1, Math.ceil((date.getTime() - start) / 604800000));
   return { week, month };
+}
+
+/** Advance percent in the same sentence as «аванс». A later VAT, penalty or retention rate is not the advance. */
+function contractAdvancePercent(text: string): number {
+  const pattern = /аванс((?:[^\S\n]*\n[^\S\n]*|[^.!?\n]){0,160}?)(\d+(?:[.,]\d+)?)\s*%/giu;
+  for (const match of text.matchAll(pattern)) {
+    const gap = match[1] ?? "";
+    if (/ндс|пен[яи]|штраф|неусто|удержан|гарант/iu.test(gap)) continue;
+    const percent = Number((match[2] ?? "").replace(",", "."));
+    if (percent > 0 && percent <= 100) return percent;
+  }
+  return 0;
 }
 
 function resourceSpend(resource: NonNullable<GprStage["resources"]>[number], personHourRate: number): { amount: number; note: string } | null {
@@ -501,8 +535,7 @@ export function planCashEvents(input: {
       });
     }
   });
-  const advance = /аванс[\s\S]{0,80}?(\d+(?:[.,]\d+)?)\s*%/iu.exec(input.contractText ?? "");
-  const percent = advance ? Number(advance[1]!.replace(",", ".")) : 0;
+  const percent = contractAdvancePercent(input.contractText ?? "");
   const total = input.quoteTotal ?? 0;
   if (percent > 0 && percent <= 100 && total > 0) {
     const date = input.stages.find((stage) => stage.start)?.start || new Date().toISOString().slice(0, 10);
