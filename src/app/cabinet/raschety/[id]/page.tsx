@@ -1312,6 +1312,9 @@ export default function RaschetDetailPage() {
             <section className="rounded-xl border border-[var(--tk-line)] bg-white/80 p-4" data-testid="work-quote">
               <h2 className="text-sm font-semibold">Расчёт работ</h2>
               <p className="mt-1 text-sm text-[var(--tk-muted)]">{calc.workQuote.note} Это не официальная себестоимость и не копия ставки заказчика.</p>
+              {calc.workQuote.customerEstimateNote ? (
+                <p className="mt-1 text-sm text-[var(--tk-muted)]" data-testid="customer-estimate-share">{calc.workQuote.customerEstimateNote}</p>
+              ) : null}
               {calc.workQuote.lines.length ? (
                 <Table className="mt-3" data-testid="work-quote-table">
                   <TableHeader>
@@ -1332,7 +1335,11 @@ export default function RaschetDetailPage() {
                         <TableCell className="text-right">{line.quantity}</TableCell>
                         <TableCell className="text-right">{line.rate == null ? "нет цены" : formatMoney(line.rate)}</TableCell>
                         <TableCell className="text-right">{line.amount == null ? "нет цены" : formatMoney(line.amount)}</TableCell>
-                        <TableCell>{COST_ORIGIN_LABEL[line.origin]}{line.note ? ` · ${line.note}` : ""}</TableCell>
+                        <TableCell>
+                          {COST_ORIGIN_LABEL[line.origin]}
+                          {line.note ? ` · ${line.note}` : ""}
+                          {(line.customerEstimateAmount ?? 0) > 0 ? ` · ${formatMoney(line.customerEstimateAmount ?? 0)}` : ""}
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>

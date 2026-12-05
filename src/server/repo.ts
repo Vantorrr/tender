@@ -3205,10 +3205,21 @@ function mergeEstimateRowsIntoDraft(
   ];
 }
 
+function personHourRateForQuote(draft: { northern?: { applicable?: boolean }; resourceScheduleParams?: { personHourRate?: number; districtCoefficient?: number } }): number {
+  const base = draft.resourceScheduleParams?.personHourRate ?? 0;
+  if (draft.northern?.applicable === false) return base;
+  const district = draft.resourceScheduleParams?.districtCoefficient;
+  if (!(typeof district === "number" && district > 0)) return base;
+  return Math.round(base * district * 100) / 100;
+}
+
 function quoteForCalculation(data: AppData, draft: Calculation) {
   const customerRateById = new Map<string, number>();
+  const documentTotals: Array<{ documentId: string; total: number }> = [];
   for (const document of data.documents) {
     if (document.procurementId !== draft.procurementId) continue;
+    const thousands = document.analysis?.costThousand;
+    if (typeof thousands === "number" && thousands > 0) documentTotals.push({ documentId: document.id, total: thousands * 1000 });
     for (const position of document.estimatePositions ?? []) {
       if (typeof position.rate === "number" && position.rate > 0) customerRateById.set(position.id, position.rate);
     }
@@ -3220,7 +3231,7 @@ function quoteForCalculation(data: AppData, draft: Calculation) {
         ?? customerRateById.get(position.id.replace(/^draft-/, ""))
         ?? 0,
     })),
-    { personHourRate: draft.resourceScheduleParams?.personHourRate ?? 0 },
+    { personHourRate: personHourRateForQuote(draft), documentTotals },
   );
 }
 
@@ -3244,7 +3255,8 @@ function syncMoneyFromStages(
   const fact = data.planFacts.find((item) => item.id === procurement.planFactId);
   plan.payments = planCashEvents({
     stages,
-    personHourRate: quote?.resourceScheduleParams?.personHourRate ?? 0,
+    personHourRate: quote ? personHourRateForQuote(quote) : 0,
+    personHourTariffBase: quote?.resourceScheduleParams?.personHourRate ?? 0,
     contractText,
     quoteTotal: (quote?.workQuote?.lines ?? []).reduce((sum, line) => sum + (line.amount ?? 0), 0),
     production: (fact?.entries ?? []).map((entry) => ({ workName: entry.workName, fact: entry.fact, plan: entry.plan })),

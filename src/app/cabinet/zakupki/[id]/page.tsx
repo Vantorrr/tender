@@ -1960,7 +1960,13 @@ export default function ZakupkaDetailPage() {
                 <p className="font-medium">{money.title}</p>
                 {money.payments.length === 0 ? (
                   <p className="mt-2 text-sm text-[var(--tk-muted)]" data-testid="money-empty-reason">
-                    План создан. Расходов нет: в графике нет оценённых ресурсов и в договоре не найден аванс. Пересчитайте ГПР.
+                    План создан. Расходов нет: в графике нет оценённых ресурсов. Пересчитайте ГПР.
+                  </p>
+                ) : null}
+                {money.payments.some((payment) => payment.origin === "gpr" && payment.amount > 0)
+                  && !money.payments.some((payment) => payment.origin === "contract" && payment.type === "avans") ? (
+                  <p className="mt-2 text-sm text-[var(--tk-muted)]" data-testid="money-no-advance">
+                    Аванс в договоре не найден, в плане аванс 0. Расходы взяты из графика.
                   </p>
                 ) : null}
                 <div className="mt-3 grid gap-2 sm:grid-cols-3" data-testid="money-totals">
