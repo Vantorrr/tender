@@ -430,8 +430,9 @@ export default function ZakupkaDetailPage() {
   const gpr = procurement?.gprId
     ? data.schedules.find((s) => s.id === procurement.gprId)
     : undefined;
-  const money = procurement?.moneyId
+  const money = procurement
     ? data.moneyPlans.find((m) => m.id === procurement.moneyId)
+      ?? data.moneyPlans.find((m) => m.procurementId === procurement.id && m.orgId === procurement.orgId)
     : undefined;
   const risk = procurement
     ? data.risks.find((r) => r.procurementId === procurement.id)
@@ -1957,6 +1958,11 @@ export default function ZakupkaDetailPage() {
             ) : (
               <>
                 <p className="font-medium">{money.title}</p>
+                {money.payments.length === 0 ? (
+                  <p className="mt-2 text-sm text-[var(--tk-muted)]" data-testid="money-empty-reason">
+                    План создан. Расходов нет: в графике нет оценённых ресурсов и в договоре не найден аванс. Пересчитайте ГПР.
+                  </p>
+                ) : null}
                 <div className="mt-3 grid gap-2 sm:grid-cols-3" data-testid="money-totals">
                   {(["avans", "postuplenie", "spisanie", "klyuchevoy"] as const).map((bucket) => (
                     <div key={bucket} className="rounded-lg bg-stone-50 px-3 py-2 text-sm">

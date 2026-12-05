@@ -1137,6 +1137,7 @@ export function recalcCalculation(
     });
     const rasc = data.directories.find((d) => d.type === "rascenki" && d.current);
     const prevVersion = item.version ?? 1;
+    const quoted = item.kind === "customer_original" ? undefined : quoteForCalculation(data, { ...item, positions: withExtras });
     data.calculations = data.calculations.map((c) =>
       c.id === id
         ? {
@@ -1148,6 +1149,7 @@ export function recalcCalculation(
             version: prevVersion + 1,
             status: "trebuet_proverki" as CardStatus,
             updatedAt: new Date().toISOString(),
+            ...(quoted ? { workQuote: quoted } : {}),
           }
         : c
     );
@@ -4850,6 +4852,7 @@ export function recomputeCalculationCost(
         calcId,
         "Cost-engine unified tree → V/W/X/Y/Z"
       );
+      if (item.kind !== "customer_original") item.workQuote = quoteForCalculation(data, item);
       return data;
     }
 
@@ -4950,6 +4953,7 @@ export function recomputeCalculationCost(
     ];
     item.updatedAt = new Date().toISOString();
     audit(data, actorId, "recalc_cost", "calculation", calcId, "cost-engine");
+    if (item.kind !== "customer_original") item.workQuote = quoteForCalculation(data, item);
     return data;
   });
 }
@@ -5689,23 +5693,26 @@ export function ensureMoneyPlan(actorId: string, procurementId: string) {
     const p = data.procurements.find((x) => x.id === procurementId);
     if (!p) throw new Error("Закупка не найдена");
     assertOrgAccess(actor, p.orgId, "денежного плана");
-    if (p.moneyId) {
-      const existing = data.moneyPlans.find((m) => m.id === p.moneyId);
-      if (existing) return data;
-    }
-    const id = `m-${Date.now()}`;
     const now = new Date().toISOString();
-    data.moneyPlans.unshift({
-      id,
-      orgId: p.orgId,
-      procurementId: p.id,
-      title: `Деньги — ${p.title.slice(0, 48)}`,
-      status: "v_rabote",
-      payments: [],
-      updatedAt: now,
-    });
-    p.moneyId = id;
-    audit(data, actorId, "create", "money", id, "План создан в карточке проекта");
+    let plan = p.moneyId ? data.moneyPlans.find((m) => m.id === p.moneyId && m.orgId === p.orgId) : undefined;
+    if (!plan) plan = data.moneyPlans.find((m) => m.procurementId === p.id && m.orgId === p.orgId);
+    if (!plan) {
+      const id = `m-${Date.now()}`;
+      plan = {
+        id,
+        orgId: p.orgId,
+        procurementId: p.id,
+        title: `Деньги — ${p.title.slice(0, 48)}`,
+        status: "v_rabote",
+        payments: [],
+        updatedAt: now,
+      };
+      data.moneyPlans.unshift(plan);
+    }
+    p.moneyId = plan.id;
+    const schedule = p.gprId ? data.schedules.find((item) => item.id === p.gprId) : undefined;
+    syncMoneyFromStages(data, actor, p, schedule?.stages ?? [], now);
+    audit(data, actorId, "create", "money", plan.id, "План создан в карточке проекта и заполнен из графика");
     return data;
   });
 }

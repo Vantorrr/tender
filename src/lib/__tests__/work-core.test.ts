@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mergeStageResources } from "@/lib/resource-merge";
 import {
+  aggregateLaborHours,
   buildWorkQuote,
   isNormativeSchedule,
   packageLooseWorks,
@@ -31,8 +32,9 @@ describe("work core", () => {
     expect(earth?.origin).toBe("general_norm");
     expect(earth?.amount).toBe(80 * 500);
     const finish = quote.lines.find((line) => line.name === "Покрытия и отделка");
-    expect(finish?.origin).toBe("unpriced");
-    expect(finish?.note).toMatch(/нет цены/);
+    expect(finish?.origin).toBe("general_norm");
+    expect(finish?.amount).toBe(40 * 0.4 * 500);
+    expect(finish?.note).toMatch(/укрупнённая норма/);
     const sub = quote.lines.find((line) => line.name === "Субподряд");
     expect(sub?.origin).toBe("subcontract");
     expect(sub?.amount).toBe(342228 * 12);
@@ -72,7 +74,72 @@ describe("work core", () => {
     expect(earth.resources?.some((resource) => resource.name === "Бульдозер")).toBe(true);
     expect(earth.resources?.some((resource) => /Указать/.test(resource.name))).toBe(false);
     expect(stages[1]?.dependsOn).toBe(earth.id);
-    expect(stages[1]?.durationBasis).toBe("unconfirmed");
+    expect(stages[1]?.durationDays).toBe(Math.ceil((10 * 0.4) / (4 * 11 * 2)));
+    expect(stages[1]?.start > earth.start).toBe(true);
+  });
+
+  it("does not treat a roadbed as a floor or demolition as installation", () => {
+    expect(aggregateLaborHours("Земляное полотно", "", "м3", 100)).toBe(150);
+    expect(aggregateLaborHours("Устройство полосы", "Дороги", "м2", 100)).toBe(0);
+    expect(aggregateLaborHours("Устройство полов", "Дебаркадер. Полы", "м2", 80)).toBe(72);
+    expect(aggregateLaborHours("Демонтаж металлоконструкций", "", "т", 2)).toBe(16);
+    expect(aggregateLaborHours("Разборка металлоконструкций", "", "м2", 10)).toBe(3.5);
+    expect(aggregateLaborHours("Монтаж металлоконструкций", "", "т", 2)).toBe(32);
+    expect(aggregateLaborHours("Монтаж сборно-разборных металлоконструкций", "Сборно-разборные конструкции", "т", 2)).toBe(32);
+    expect(aggregateLaborHours("Планировка поля", "", "м2", 100)).toBe(12);
+    expect(aggregateLaborHours("Устройство поля фильтрации", "", "м2", 100)).toBe(0);
+    expect(aggregateLaborHours("Стяжка в полах", "", "м2", 10)).toBe(9);
+    expect(aggregateLaborHours("Заделка полами", "", "м2", 10)).toBe(9);
+    expect(aggregateLaborHours("Основание по полам", "", "м2", 10)).toBe(9);
+
+    const stages = packageLooseWorks({
+      anchor: "2026-12-05",
+      weekendDays: [],
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      positions: [
+        { id: "bed", code: "ФЕР01", name: "Земляное полотно", unit: "м3", quantity: 100, rate: 0, isWorkItem: true },
+        { id: "lane", code: "ФЕР01", name: "Устройство полосы", unit: "м2", quantity: 50, rate: 0, isWorkItem: true, sourceSectionName: "Дороги" },
+        { id: "floor", code: "ФЕР11", name: "Устройство полов", unit: "м2", quantity: 80, rate: 0, isWorkItem: true, sourceSectionName: "Дебаркадер. Полы" },
+        { id: "demo", code: "ФЕР46", name: "Демонтаж металлоконструкций", unit: "т", quantity: 2, rate: 0, isWorkItem: true },
+        { id: "steel", code: "ФЕР09", name: "Монтаж металлоконструкций", unit: "т", quantity: 2, rate: 0, isWorkItem: true },
+      ],
+    });
+    expect(stages.map((stage) => stage.name)).toEqual([
+      "Подготовка",
+      "Земляные работы",
+      "Конструкции",
+      "Покрытия и отделка",
+      "Прочие работы",
+    ]);
+    expect(stages.find((stage) => stage.name === "Подготовка")?.laborHours).toBe(16);
+    expect(stages.find((stage) => stage.name === "Земляные работы")?.laborHours).toBe(150);
+    expect(stages.find((stage) => stage.name === "Конструкции")?.laborHours).toBe(32);
+    expect(stages.find((stage) => stage.name === "Покрытия и отделка")?.laborHours).toBe(72);
+    expect(stages.find((stage) => stage.name === "Прочие работы")?.laborHours).toBeUndefined();
+
+    const panel = packageLooseWorks({
+      anchor: "2026-12-05",
+      weekendDays: [],
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      positions: [
+        { id: "panel", code: "ФЕР09", name: "Монтаж сборно-разборных металлоконструкций", unit: "т", quantity: 2, rate: 0, isWorkItem: true, sourceSectionName: "Сборно-разборные конструкции" },
+      ],
+    });
+    expect(panel.map((stage) => stage.name)).toEqual(["Конструкции"]);
+    expect(panel[0]?.laborHours).toBe(32);
+    const field = packageLooseWorks({
+      anchor: "2026-12-05",
+      weekendDays: [],
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      positions: [
+        { id: "field", code: "ФЕР01", name: "Устройство поля фильтрации", unit: "м2", quantity: 100, rate: 0, isWorkItem: true },
+      ],
+    });
+    expect(field.map((stage) => stage.name)).toEqual(["Прочие работы"]);
+    expect(field[0]?.laborHours).toBeUndefined();
   });
 
   it("keeps a normative schedule unpackaged and builds cash from the graph, the contract and the fact", () => {
@@ -88,6 +155,14 @@ describe("work core", () => {
     }];
     expect(isNormativeSchedule(normative)).toBe(true);
     expect(isNormativeSchedule([{ durationBasis: "unconfirmed" }])).toBe(false);
+    expect(isNormativeSchedule([{ durationBasis: "output_shift", benchmarkSource: "ГЭСН01-01", durationDays: 3 }])).toBe(true);
+    expect(isNormativeSchedule([
+      { durationBasis: "unconfirmed" },
+      { durationBasis: "unconfirmed" },
+      { durationBasis: "unconfirmed" },
+      { durationBasis: "output_shift", durationDays: 2, benchmarkSource: "ГЭСН01-01" },
+    ])).toBe(false);
+    expect(isNormativeSchedule([{ benchmarkSource: "шифр 88-127: бурение" }])).toBe(true);
 
     const payments = planCashEvents({
       stages: [{

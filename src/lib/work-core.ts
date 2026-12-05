@@ -91,15 +91,52 @@ function subcontractLine(name: string, code = ""): boolean {
   return isPriceListLine(name, code) || /субподряд|услуг[аи]\s+сторон|аренда\s+(?:техник|механизм)/iu.test(name);
 }
 
+/** Whole-word floor forms, including полах/полам/полами. Not полотно, полоса, or поле. */
+const FLOOR_WORD = /(?<![а-яё])пол(?:овыми|овая|овой|ового|овую|овое|овые|овых|овым|овом|овою|ами|ах|ам|ов|ом|ы|а|у)?(?![а-яё])/iu;
+/** Разборка, not the adjective разборный in сборно-разборные. */
+const DEMOLITION_WORD = /демонтаж|разборк/iu;
+
 function phaseOf(name: string, section = ""): (typeof PHASES)[number] {
+  const pick = (text: string) => {
+    if (DEMOLITION_WORD.test(text)) return PHASES[0]!;
+    if (/покрыти|отделк|окраск|покраск|кровл|акз|антикор/iu.test(text) || FLOOR_WORD.test(text)) return PHASES[4]!;
+    if (/основан|подушк|подсып|щебен|геотекстил/iu.test(text)) return PHASES[2]!;
+    if (/планировк|бульдозер|земл|транше|котлован|выемк|насып/iu.test(text)) return PHASES[1]!;
+    if (/подготов|расчист|мобилиз/iu.test(text)) return PHASES[0]!;
+    if (/благоустр|рекультивац|озелен/iu.test(text)) return PHASES[5]!;
+    return null;
+  };
   const head = name.split(":")[0] ?? name;
-  if (/покрыти|отделк|окраск|покраск|кровл/iu.test(head)) return PHASES[4]!;
-  if (/основан|подушк|подсып|щебен|геотекстил/iu.test(head)) return PHASES[2]!;
-  if (/планировк|бульдозер|земл|транше|котлован|выемк|насып/iu.test(head)) return PHASES[1]!;
-  if (/подготов|расчист|демонтаж|разборк|мобилиз/iu.test(head)) return PHASES[0]!;
-  if (/благоустр|рекультивац|озелен/iu.test(head)) return PHASES[5]!;
-  const hint = workTypeHint(name, section);
-  return PHASES.find((phase) => phase.types.includes(hint)) ?? PHASES[6]!;
+  return pick(head) ?? pick(section) ?? PHASES.find((phase) => phase.types.includes(workTypeHint(name, section))) ?? PHASES[6]!;
+}
+
+/** Person-hours per unit when the estimate has no ЗТ. Coarse trade rates, not a GESN line. */
+const AGGREGATE_HOURS: Array<{ match: RegExp; perUnit: Record<string, number> }> = [
+  { match: DEMOLITION_WORD, perUnit: { м2: 0.35, м3: 1.2, т: 8, шт: 2 } },
+  { match: /кровл/iu, perUnit: { м2: 1.1, м: 0.6 } },
+  { match: /покрыт/iu, perUnit: { м2: 0.9 } },
+  { match: FLOOR_WORD, perUnit: { м2: 0.9 } },
+  { match: /акз|антикор|окрас|покрас/iu, perUnit: { м2: 0.4, м: 0.25 } },
+  { match: /(?<!де)монтаж|металлоконструк/iu, perUnit: { т: 16, тн: 16, шт: 5, м: 0.8 } },
+  { match: /земл|транше|котлован|планиров|насып|выемк/iu, perUnit: { м3: 1.5, м2: 0.12 } },
+  { match: /бетон/iu, perUnit: { м3: 4.5 } },
+];
+
+const DEFAULT_PACK_CREW = 4;
+
+function foldUnit(unit: string): string {
+  return unit.toLocaleLowerCase("ru-RU").replace(/ё/g, "е").replace(/\s+/g, "").replace("м²", "м2").replace("м³", "м3").replace("м2.", "м2");
+}
+
+/** Hours from the trade table. Zero means this name and unit have no aggregated norm. */
+export function aggregateLaborHours(name: string, section: string, unit: string, quantity: number): number {
+  if (!(quantity > 0)) return 0;
+  const text = `${name} ${section}`;
+  const key = foldUnit(unit);
+  const row = AGGREGATE_HOURS.find((item) => item.match.test(text));
+  const per = row?.perUnit[key];
+  if (!(per && per > 0)) return 0;
+  return roundMoney(Math.abs(quantity) * per);
 }
 
 function roundMoney(value: number): number {
@@ -122,25 +159,31 @@ function hoursForWork(row: SourceRow, all: SourceRow[]): number {
     .reduce((sum, other) => sum + rowHours(other), 0);
 }
 
-function memberAmount(row: SourceRow, personHourRate: number, hours: number): { origin: CostOrigin; amount: number } | null {
+function memberAmount(row: SourceRow, personHourRate: number, statedHours: number): { origin: CostOrigin; amount: number; norm: boolean } | null {
   if (row.rateBasis && row.rate > 0 && !row.rateMissing) {
-    return { origin: "own_norm", amount: roundMoney(Math.abs(row.quantity) * row.rate) };
+    return { origin: "own_norm", amount: roundMoney(Math.abs(row.quantity) * row.rate), norm: false };
   }
-  if (hours > 0 && personHourRate > 0) {
-    return { origin: "general_norm", amount: roundMoney(hours * personHourRate) };
+  if (statedHours > 0 && personHourRate > 0) {
+    return { origin: "general_norm", amount: roundMoney(statedHours * personHourRate), norm: false };
   }
   const customer = row.customerRate ?? 0;
   if (customer > 0 && Number.isFinite(row.quantity) && row.quantity !== 0) {
     return {
       origin: subcontractLine(row.name, row.code) ? "subcontract" : "estimate",
       amount: roundMoney(Math.abs(row.quantity) * customer),
+      norm: false,
     };
   }
   if (row.rate > 0 && !row.rateMissing && Number.isFinite(row.quantity) && row.quantity !== 0) {
     return {
       origin: subcontractLine(row.name, row.code) ? "subcontract" : "estimate",
       amount: roundMoney(Math.abs(row.quantity) * row.rate),
+      norm: false,
     };
+  }
+  const normHours = aggregateLaborHours(row.name, row.sourceSectionName ?? row.sourceWorkName ?? "", row.unit, row.quantity);
+  if (normHours > 0 && personHourRate > 0) {
+    return { origin: "general_norm", amount: roundMoney(normHours * personHourRate), norm: true };
   }
   return null;
 }
@@ -183,7 +226,7 @@ export function buildWorkQuote(rows: SourceRow[], opts?: { personHourRate?: numb
     .map(({ phase, rows: members }) => {
       const priced = members
         .map((row) => ({ row, money: memberAmount(row, personHourRate, hoursForWork(row, rows)) }))
-        .filter((item): item is { row: SourceRow; money: { origin: CostOrigin; amount: number } } => item.money != null);
+        .filter((item): item is { row: SourceRow; money: { origin: CostOrigin; amount: number; norm: boolean } } => item.money != null);
       const units = new Set(members.map((row) => row.unit.trim()).filter(Boolean));
       const sameUnit = units.size === 1;
       const quantity = sameUnit
@@ -212,6 +255,7 @@ export function buildWorkQuote(rows: SourceRow[], opts?: { personHourRate?: numb
       const origin = origins.length === 1 ? origins[0]! : "estimate";
       const note = [
         origins.map((item) => COST_ORIGIN_LABEL[item]).join(", "),
+        priced.some((item) => item.money.norm) ? "укрупнённая норма, чел.-ч на единицу вида работ" : "",
         missing ? `без цены: ${missing} из ${members.length}` : `${members.length} поз.`,
       ].filter(Boolean).join(" · ");
       return {
@@ -242,19 +286,25 @@ function durationFromHours(hours: number, crew: number, shiftHours: number, shif
 }
 
 /**
- * A schedule already priced by output norms, graph-15 hours or a stated crew
- * stays line-by-line. Pulp and drilling durations are that schedule.
+ * A schedule built from stated labor hours, graph-15 or an ЕНиР/file-4 norm
+ * stays line-by-line. Pulp and drilling are that schedule.
+ * A single output shift or a ГЭСН cipher on an otherwise dateless estimate is not enough:
+ * those dumps are packaged into phases.
  */
-export function isNormativeSchedule(stages: Array<Pick<GprStage, "durationBasis" | "benchmarkSource" | "durationNote">>): boolean {
-  return stages.some((stage) => {
+export function isNormativeSchedule(stages: Array<Pick<GprStage, "durationBasis" | "benchmarkSource" | "durationNote" | "durationDays">>): boolean {
+  const marked = stages.some((stage) => {
     const source = stage.benchmarkSource ?? "";
     const note = stage.durationNote ?? "";
-    if (stage.durationBasis === "output_shift" || stage.durationBasis === "site_daily") return true;
+    if (stage.durationBasis === "site_daily") return true;
     if (source.startsWith("Нормативные часы")) return true;
-    if (/88-127|0-68|ЕНиР|ГЭСН/u.test(source)) return true;
+    if (/88-127|0-68|ЕНиР/u.test(source)) return true;
     if (note.includes("Нужна бригада")) return true;
     return false;
   });
+  if (marked) return true;
+  if (!stages.length) return false;
+  const dated = stages.filter((stage) => (stage.durationDays ?? 0) > 0).length;
+  return dated / stages.length >= 0.5;
 }
 
 /** Collapse a flat estimate list into technological phases. Crew and machines are resources. */
@@ -278,8 +328,22 @@ export function packageLooseWorks(input: {
   const drafted = ordered.map(({ phase, works: members }) => {
     const names = new Set(members.map((row) => (row.sourceWorkName || row.name).trim()));
     const resources: GprStageResource[] = [];
-    let hours = members.reduce((sum, row) => sum + hoursForWork(row, input.positions), 0);
+    let hours = 0;
+    let usedAggregate = false;
+    for (const row of members) {
+      const stated = hoursForWork(row, input.positions);
+      if (stated > 0) {
+        hours += stated;
+        continue;
+      }
+      const norm = aggregateLaborHours(row.name, row.sourceSectionName ?? "", row.unit, row.quantity);
+      if (norm > 0) {
+        hours += norm;
+        usedAggregate = true;
+      }
+    }
     let crew = 0;
+    let crewAssumed = false;
     for (const row of input.positions) {
       if (skipNoise(row) || isPlaceholderResource(row.name) || isPriceListLine(row.name, row.code) || isReturnLine(row.name)) continue;
       if (row.isWorkItem) continue;
@@ -331,12 +395,18 @@ export function packageLooseWorks(input: {
         });
       }
     }
+    if (crew <= 0 && hours > 0) {
+      crew = DEFAULT_PACK_CREW;
+      crewAssumed = true;
+    }
     const days = durationFromHours(hours, crew, input.hoursPerShift, input.shiftsPerDay);
     const note = days == null
-      ? hours > 0 && crew <= 0
-        ? "Нужна бригада: часы есть, численность в смете не указана. Длительность не назначена."
-        : DURATION_NO_NORM_NOTE
-      : `Длительность = ceil(чел.-ч / (бригада ${crew} × ${input.hoursPerShift} ч × ${input.shiftsPerDay} смены)) = ${days} дн.`;
+      ? DURATION_NO_NORM_NOTE
+      : [
+          usedAggregate ? "Часы: укрупнённая норма по виду работ и единице, в смете нет ЗТ." : "",
+          crewAssumed ? `Численность в смете не указана, для срока принята бригада ${crew}.` : "",
+          `Длительность = ceil(чел.-ч / (бригада ${crew} × ${input.hoursPerShift} ч × ${input.shiftsPerDay} смены)) = ${days} дн.`,
+        ].filter(Boolean).join(" ");
     return {
       id: `gs-pack-${phase.id}`,
       name: phase.title,
