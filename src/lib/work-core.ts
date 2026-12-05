@@ -91,12 +91,16 @@ function subcontractLine(name: string, code = ""): boolean {
   return isPriceListLine(name, code) || /субподряд|услуг[аи]\s+сторон|аренда\s+(?:техник|механизм)/iu.test(name);
 }
 
+/** полы / половая, but not полотно or полоса (пол + о is a different word). */
+const FLOOR_WORD = /(?<![а-яё])пол(?:овая|овой|ового|овую|овые|овых|овом|ов|ом|ы|а|у|е)(?![а-яё])/iu;
+
 function phaseOf(name: string, section = ""): (typeof PHASES)[number] {
   const pick = (text: string) => {
-    if (/покрыти|отделк|окраск|покраск|кровл|пол[аыов]|акз|антикор/iu.test(text)) return PHASES[4]!;
+    if (/демонтаж|разборк/iu.test(text)) return PHASES[0]!;
+    if (/покрыти|отделк|окраск|покраск|кровл|акз|антикор/iu.test(text) || FLOOR_WORD.test(text)) return PHASES[4]!;
     if (/основан|подушк|подсып|щебен|геотекстил/iu.test(text)) return PHASES[2]!;
     if (/планировк|бульдозер|земл|транше|котлован|выемк|насып/iu.test(text)) return PHASES[1]!;
-    if (/подготов|расчист|демонтаж|разборк|мобилиз/iu.test(text)) return PHASES[0]!;
+    if (/подготов|расчист|мобилиз/iu.test(text)) return PHASES[0]!;
     if (/благоустр|рекультивац|озелен/iu.test(text)) return PHASES[5]!;
     return null;
   };
@@ -106,12 +110,13 @@ function phaseOf(name: string, section = ""): (typeof PHASES)[number] {
 
 /** Person-hours per unit when the estimate has no ЗТ. Coarse trade rates, not a GESN line. */
 const AGGREGATE_HOURS: Array<{ match: RegExp; perUnit: Record<string, number> }> = [
-  { match: /кровл/iu, perUnit: { м2: 1.1, м: 0.6 } },
-  { match: /пол[аыов]|покрыт/iu, perUnit: { м2: 0.9 } },
-  { match: /акз|антикор|окрас|покрас/iu, perUnit: { м2: 0.4, м: 0.25 } },
-  { match: /металлоконструк|монтаж/iu, perUnit: { т: 16, тн: 16, шт: 5, м: 0.8 } },
-  { match: /земл|транше|котлован|планиров|насып|выемк/iu, perUnit: { м3: 1.5, м2: 0.12 } },
   { match: /демонтаж|разбор/iu, perUnit: { м2: 0.35, м3: 1.2, т: 8, шт: 2 } },
+  { match: /кровл/iu, perUnit: { м2: 1.1, м: 0.6 } },
+  { match: /покрыт/iu, perUnit: { м2: 0.9 } },
+  { match: FLOOR_WORD, perUnit: { м2: 0.9 } },
+  { match: /акз|антикор|окрас|покрас/iu, perUnit: { м2: 0.4, м: 0.25 } },
+  { match: /(?<!де)монтаж|металлоконструк/iu, perUnit: { т: 16, тн: 16, шт: 5, м: 0.8 } },
+  { match: /земл|транше|котлован|планиров|насып|выемк/iu, perUnit: { м3: 1.5, м2: 0.12 } },
   { match: /бетон/iu, perUnit: { м3: 4.5 } },
 ];
 
