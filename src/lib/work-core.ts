@@ -91,12 +91,14 @@ function subcontractLine(name: string, code = ""): boolean {
   return isPriceListLine(name, code) || /субподряд|услуг[аи]\s+сторон|аренда\s+(?:техник|механизм)/iu.test(name);
 }
 
-/** полы / половая, but not полотно or полоса (пол + о is a different word). */
-const FLOOR_WORD = /(?<![а-яё])пол(?:овая|овой|ового|овую|овые|овых|овом|ов|ом|ы|а|у|е)(?![а-яё])/iu;
+/** Whole-word floor forms, including полах/полам/полами. Not полотно, полоса, or поле. */
+const FLOOR_WORD = /(?<![а-яё])пол(?:овыми|овая|овой|ового|овую|овое|овые|овых|овым|овом|овою|ами|ах|ам|ов|ом|ы|а|у)?(?![а-яё])/iu;
+/** Разборка, not the adjective разборный in сборно-разборные. */
+const DEMOLITION_WORD = /демонтаж|разборк/iu;
 
 function phaseOf(name: string, section = ""): (typeof PHASES)[number] {
   const pick = (text: string) => {
-    if (/демонтаж|разборк/iu.test(text)) return PHASES[0]!;
+    if (DEMOLITION_WORD.test(text)) return PHASES[0]!;
     if (/покрыти|отделк|окраск|покраск|кровл|акз|антикор/iu.test(text) || FLOOR_WORD.test(text)) return PHASES[4]!;
     if (/основан|подушк|подсып|щебен|геотекстил/iu.test(text)) return PHASES[2]!;
     if (/планировк|бульдозер|земл|транше|котлован|выемк|насып/iu.test(text)) return PHASES[1]!;
@@ -110,7 +112,7 @@ function phaseOf(name: string, section = ""): (typeof PHASES)[number] {
 
 /** Person-hours per unit when the estimate has no ЗТ. Coarse trade rates, not a GESN line. */
 const AGGREGATE_HOURS: Array<{ match: RegExp; perUnit: Record<string, number> }> = [
-  { match: /демонтаж|разбор/iu, perUnit: { м2: 0.35, м3: 1.2, т: 8, шт: 2 } },
+  { match: DEMOLITION_WORD, perUnit: { м2: 0.35, м3: 1.2, т: 8, шт: 2 } },
   { match: /кровл/iu, perUnit: { м2: 1.1, м: 0.6 } },
   { match: /покрыт/iu, perUnit: { м2: 0.9 } },
   { match: FLOOR_WORD, perUnit: { м2: 0.9 } },

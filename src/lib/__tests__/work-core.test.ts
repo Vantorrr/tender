@@ -85,6 +85,12 @@ describe("work core", () => {
     expect(aggregateLaborHours("Демонтаж металлоконструкций", "", "т", 2)).toBe(16);
     expect(aggregateLaborHours("Разборка металлоконструкций", "", "м2", 10)).toBe(3.5);
     expect(aggregateLaborHours("Монтаж металлоконструкций", "", "т", 2)).toBe(32);
+    expect(aggregateLaborHours("Монтаж сборно-разборных металлоконструкций", "Сборно-разборные конструкции", "т", 2)).toBe(32);
+    expect(aggregateLaborHours("Планировка поля", "", "м2", 100)).toBe(12);
+    expect(aggregateLaborHours("Устройство поля фильтрации", "", "м2", 100)).toBe(0);
+    expect(aggregateLaborHours("Стяжка в полах", "", "м2", 10)).toBe(9);
+    expect(aggregateLaborHours("Заделка полами", "", "м2", 10)).toBe(9);
+    expect(aggregateLaborHours("Основание по полам", "", "м2", 10)).toBe(9);
 
     const stages = packageLooseWorks({
       anchor: "2026-12-05",
@@ -111,6 +117,29 @@ describe("work core", () => {
     expect(stages.find((stage) => stage.name === "Конструкции")?.laborHours).toBe(32);
     expect(stages.find((stage) => stage.name === "Покрытия и отделка")?.laborHours).toBe(72);
     expect(stages.find((stage) => stage.name === "Прочие работы")?.laborHours).toBeUndefined();
+
+    const panel = packageLooseWorks({
+      anchor: "2026-12-05",
+      weekendDays: [],
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      positions: [
+        { id: "panel", code: "ФЕР09", name: "Монтаж сборно-разборных металлоконструкций", unit: "т", quantity: 2, rate: 0, isWorkItem: true, sourceSectionName: "Сборно-разборные конструкции" },
+      ],
+    });
+    expect(panel.map((stage) => stage.name)).toEqual(["Конструкции"]);
+    expect(panel[0]?.laborHours).toBe(32);
+    const field = packageLooseWorks({
+      anchor: "2026-12-05",
+      weekendDays: [],
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      positions: [
+        { id: "field", code: "ФЕР01", name: "Устройство поля фильтрации", unit: "м2", quantity: 100, rate: 0, isWorkItem: true },
+      ],
+    });
+    expect(field.map((stage) => stage.name)).toEqual(["Прочие работы"]);
+    expect(field[0]?.laborHours).toBeUndefined();
   });
 
   it("keeps a normative schedule unpackaged and builds cash from the graph, the contract and the fact", () => {
