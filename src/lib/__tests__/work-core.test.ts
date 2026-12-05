@@ -3,6 +3,7 @@ import { mergeStageResources } from "@/lib/resource-merge";
 import {
   aggregateLaborHours,
   buildWorkQuote,
+  customerWorkNormLabor,
   isNormativeSchedule,
   packageLooseWorks,
   planCashEvents,
@@ -322,5 +323,31 @@ describe("work core", () => {
       ],
     });
     expect(withOtherWork.find((row) => row.name === "Краска")?.quantity).toBe(62);
+  });
+
+  it("prices official labor from stated hours and the row rate before the chapter norm", () => {
+    const chapter = aggregateLaborHours("Устройство полов", "Раздел", "100 м2", 2, "11-01-015-01");
+    expect(chapter).toBeGreaterThan(10);
+    const stated = customerWorkNormLabor([
+      { id: "floor", costRole: "customer_source", code: "11-01-015-01", name: "Устройство полов", unit: "100 м2", quantity: 2, rate: 0, rateMissing: false, isWorkItem: true, laborHours: 10, sourceSectionName: "Раздел" },
+    ], 100);
+    expect(stated).toEqual({ hours: 10, amount: 1000 });
+    const nested = customerWorkNormLabor([
+      { id: "paint", costRole: "customer_source", code: "15-04-007-01", name: "Окраска стен", unit: "100 м2", quantity: 1, rate: 0, rateMissing: false, isWorkItem: true, sourceWorkName: "Окраска стен", sourceSectionName: "Раздел" },
+      { id: "zt", code: "ЗТ", name: "Затраты труда", unit: "чел.-ч", quantity: 40, rate: 0, rateMissing: true, isWorkItem: false, laborHours: 40, sourceWorkName: "Окраска стен" },
+    ], 100);
+    expect(nested).toEqual({ hours: 40, amount: 4000 });
+    const rated = customerWorkNormLabor([
+      { id: "door", costRole: "customer_source", code: "10-01-047-01", name: "Установка дверей", unit: "100 м2", quantity: 2, rate: 500, rateMissing: false, rateBasis: "directory", isWorkItem: true, laborHours: 80, sourceSectionName: "Раздел" },
+    ], 100);
+    expect(rated).toEqual({ hours: 0, amount: 1000 });
+    const bare = customerWorkNormLabor([
+      { id: "floor", costRole: "customer_source", code: "11-01-015-01", name: "Устройство полов", unit: "100 м2", quantity: 2, rate: 0, rateMissing: false, isWorkItem: true, sourceSectionName: "Раздел" },
+    ], 100);
+    expect(bare).toEqual({ hours: chapter, amount: chapter * 100 });
+    const customerPrice = customerWorkNormLabor([
+      { id: "cable", costRole: "customer_source", code: "ФЕР-КАБ", name: "Прокладка кабеля", unit: "м", quantity: 600, rate: 1000, rateMissing: false, isWorkItem: true, sourceSectionName: "Сети" },
+    ], 100);
+    expect(customerPrice).toEqual({ hours: 0, amount: 0 });
   });
 });

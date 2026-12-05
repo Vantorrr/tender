@@ -233,26 +233,69 @@ export function aggregateLaborHours(name: string, section: string, unit: string,
   return roundMoney(Math.abs(quantity) * measured.multiplier * per);
 }
 
+type NormLaborRow = Pick<CalcPosition, "id" | "name" | "code" | "unit" | "quantity" | "isWorkItem" | "costRole" | "sourceSectionName" | "sourceWorkName" | "laborHours" | "rate" | "rateMissing" | "rateBasis" | "resourceKind">;
+
+function personHours(row: Pick<NormLaborRow, "laborHours" | "unit" | "quantity">): number {
+  if ((row.laborHours ?? 0) > 0) return row.laborHours ?? 0;
+  if (hourUnit(row.unit) && /чел/iu.test(row.unit)) return Math.abs(row.quantity);
+  return 0;
+}
+
+/** The work's own hours, or the чел.-ч rows nested under the same work name. */
+function statedWorkHours(row: NormLaborRow, rows: NormLaborRow[]): number {
+  const own = personHours(row);
+  if (own > 0) return own;
+  const name = (row.sourceWorkName || row.name).trim();
+  if (!name) return 0;
+  return rows
+    .filter((other) => other.id !== row.id && !other.isWorkItem && (other.sourceWorkName || "").trim() === name)
+    .reduce((sum, other) => sum + personHours(other), 0);
+}
+
+function ownWorkAmount(row: NormLaborRow): number {
+  if (!(row.rate > 0) || row.rateMissing) return 0;
+  if (!Number.isFinite(row.quantity) || row.quantity === 0) return 0;
+  return roundMoney(Math.abs(row.quantity) * row.rate);
+}
+
 /**
- * Labor of customer-source works that have no company rate.
- * Drilling and pipe stay on their own normative schedule and are not priced here.
- * The amount uses the bare person-hour rate; the district fold is applied later.
+ * Labor of customer-source works that have no company labor line.
+ * Same order as the work quote: a directory rate, then stated hours, then the chapter norm.
+ * A customer price on the line is not copied into the official cost. Drilling and pipe stay on their own schedule.
+ * Hour amounts use the bare person-hour rate; the district fold is applied later.
  */
 export function customerWorkNormLabor(
-  rows: Array<Pick<CalcPosition, "name" | "code" | "unit" | "quantity" | "isWorkItem" | "costRole" | "sourceSectionName">>,
+  rows: NormLaborRow[],
   personHourRate: number,
 ): { hours: number; amount: number } {
   if (!(personHourRate > 0)) return { hours: 0, amount: 0 };
   let hours = 0;
+  let amount = 0;
   for (const row of rows) {
     if (row.costRole !== "customer_source" || !row.isWorkItem) continue;
     const kind = matchSiteWorkKind(row.name);
     if (kind === "drilling" || kind === "pipe") continue;
+    const priced = row.rateBasis ? ownWorkAmount(row) : 0;
+    if (priced > 0) {
+      amount += priced;
+      continue;
+    }
+    const stated = statedWorkHours(row, rows);
+    if (stated > 0) {
+      hours += stated;
+      amount += roundMoney(stated * personHourRate);
+      continue;
+    }
+    // A customer price on the line stays in the reference reprice. Chapter hours
+    // must not replace it or the screen stops showing that reprice.
+    if (row.rate > 0) continue;
     const norm = aggregateLaborHours(row.name, row.sourceSectionName ?? "", row.unit, row.quantity, row.code);
-    if (norm > 0) hours += norm;
+    if (norm > 0) {
+      hours += norm;
+      amount += roundMoney(norm * personHourRate);
+    }
   }
-  const rounded = roundMoney(hours);
-  return { hours: rounded, amount: roundMoney(rounded * personHourRate) };
+  return { hours: roundMoney(hours), amount: roundMoney(amount) };
 }
 
 function roundMoney(value: number): number {
