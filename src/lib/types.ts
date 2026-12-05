@@ -568,6 +568,25 @@ export interface Calculation {
     notes: string[];
   };
   costSummary?: CostSummarySnapshot;
+  /**
+   * Priced work packages built from the estimate, norms and an explicit gap.
+   * Not the official cost and not the customer rate copy.
+   */
+  workQuote?: {
+    lines: Array<{
+      id: string;
+      phase: string;
+      name: string;
+      unit: string;
+      quantity: number;
+      rate: number | null;
+      amount: number | null;
+      origin: "own_norm" | "general_norm" | "subcontract" | "estimate" | "unpriced";
+      note: string;
+      sourceCount: number;
+    }>;
+    note: string;
+  };
   /** Separately confirmed office overhead; not folded into Excel V/W/Z. */
   officeOverhead?: number;
   /** Explicitly configured VAT rate; null means tax basis is not confirmed. */
@@ -655,6 +674,8 @@ export interface GprStageResource {
   id: string;
   /** Stable source row key used to make client workbook imports repeatable. */
   sourceKey?: string;
+  /** Every estimate row folded into this resource. The first one is also sourceKey. */
+  sourceKeys?: string[];
   kind: "labor" | "equipment" | "material" | "bus" | "other";
   name: string;
   quantity: number;
@@ -786,6 +807,8 @@ export interface MoneyPayment {
   week: number;
   month: number;
   note?: string;
+  /** gpr/contract/production are rebuilt. manual and older rows stay. */
+  origin?: "gpr" | "contract" | "production" | "manual";
 }
 
 export interface MoneyPlan {

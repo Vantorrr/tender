@@ -524,13 +524,9 @@ describe("wave 4 pricing, volumes and return quantities", () => {
       ];
       return data;
     });
-    expect(generateProcurementMaterialManifest("u-ruk", created.id).created).toBe(1);
-    const supplies = (readAppData().supplyRequests ?? []).filter((item) => item.procurementId === created.id);
-    expect(supplies).toHaveLength(1);
-    expect(supplies[0]?.materialName).toBe("Возврат: Вода");
-    expect(supplies[0]?.unit).toBe("м3");
-    expect(supplies[0]?.qtyNeed).toBeCloseTo(2390.64 + 337.64, 2);
     expect(generateProcurementMaterialManifest("u-ruk", created.id).created).toBe(0);
+    const supplies = (readAppData().supplyRequests ?? []).filter((item) => item.procurementId === created.id);
+    expect(supplies).toHaveLength(0);
   });
 
   it("keeps a directory rate after the schedule rebuilds the draft", () => {
@@ -579,7 +575,7 @@ describe("wave 4 pricing, volumes and return quantities", () => {
       const schedule = data.schedules.find((item) => item.procurementId === created.id)!;
       schedule.stages = [{
         id: "st-a", name: "Раздел 1", start: "2026-12-01", end: "2026-12-10", sequence: 1,
-        resources: [{ id: "w1", kind: "material", name: "Возврат: Вода", unit: "м3", quantity: 100, rate: null, quantityBasis: "material_qty" }],
+          resources: [{ id: "w1", kind: "material", name: "Возврат: Вода", unit: "м3", quantity: 40, rate: null, quantityBasis: "material_qty" }],
       }];
       data.documents.unshift({
         id: "doc-water",
@@ -598,7 +594,7 @@ describe("wave 4 pricing, volumes and return quantities", () => {
         uploadedAt: new Date().toISOString(),
         estimatePositions: [
           { id: "same-work", code: "М-1", name: "Вода", unit: "м3", quantity: 100, rate: 0, resourceKind: "material", workName: "Раздел 1" },
-          { id: "other-work", code: "М-1", name: "Вода", unit: "м3", quantity: 40, rate: 0, resourceKind: "material", workName: "Раздел 2" },
+          { id: "other-work", code: "М-1", name: "Вода", unit: "м3", quantity: 100, rate: 0, resourceKind: "material", workName: "Раздел 2" },
         ],
       });
       return data;
@@ -606,7 +602,7 @@ describe("wave 4 pricing, volumes and return quantities", () => {
     expect(generateProcurementMaterialManifest("u-ruk", created.id).created).toBe(1);
     const supplies = (readAppData().supplyRequests ?? []).filter((item) => item.procurementId === created.id);
     expect(supplies).toHaveLength(1);
-    expect(supplies[0]?.materialName).toBe("Возврат: Вода");
+    expect(supplies[0]?.materialName).toBe("Вода");
     expect(supplies[0]?.qtyNeed).toBeCloseTo(60, 2);
   });
 

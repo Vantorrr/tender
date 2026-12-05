@@ -1,0 +1,195 @@
+import { describe, expect, it } from "vitest";
+import { mergeStageResources } from "@/lib/resource-merge";
+import {
+  buildWorkQuote,
+  isNormativeSchedule,
+  packageLooseWorks,
+  planCashEvents,
+  purchaseMaterials,
+} from "@/lib/work-core";
+import type { GprStage } from "@/lib/types";
+
+describe("work core", () => {
+  it("states that an empty tender has nothing to price", () => {
+    const quote = buildWorkQuote([]);
+    expect(quote.lines).toHaveLength(0);
+    expect(quote.note).toMatch(/нет распознанных работ/);
+  });
+
+  it("prices works from a customer rate, a norm and a subcontract, and drops the price list from materials", () => {
+    const quote = buildWorkQuote([
+      { id: "w1", code: "ФЕР01-01", name: "Планировка площадки бульдозерами", unit: "м2", quantity: 100, rate: 0, rateMissing: true, isWorkItem: true, customerRate: 450 },
+      { id: "h1", code: "ЗТ", name: "Затраты труда рабочих", unit: "чел.-ч", quantity: 80, rate: 0, resourceKind: "labor", laborHours: 80, sourceWorkName: "Планировка площадки бульдозерами" },
+      { id: "w2", code: "ФЕР15", name: "Окраска стен", unit: "м2", quantity: 40, rate: 0, rateMissing: true, isWorkItem: true, customerRate: 0 },
+      { id: "pl", code: "ПР-5", name: "Прейскурант на продукцию ООО Норильский обеспечивающий комплекс, раздел 5, табл.5.1, п4", unit: "тн", quantity: 342228, rate: 0, customerRate: 12, resourceKind: "material" },
+      { id: "back", code: "М-1", name: "Возврат: Щебень", unit: "м3", quantity: 10, rate: 20, resourceKind: "material" },
+      { id: "mat", code: "ФССЦ-1", name: "Краска масляная", unit: "кг", quantity: 25, rate: 0, resourceKind: "material", sourceWorkName: "Окраска стен" },
+      { id: "crew", code: "БР", name: "Бригада · Окраска", unit: "чел", quantity: 4, rate: 0, resourceKind: "labor" },
+    ], { personHourRate: 500 });
+
+    const earth = quote.lines.find((line) => line.name === "Земляные работы");
+    expect(earth?.origin).toBe("general_norm");
+    expect(earth?.amount).toBe(80 * 500);
+    const finish = quote.lines.find((line) => line.name === "Покрытия и отделка");
+    expect(finish?.origin).toBe("unpriced");
+    expect(finish?.note).toMatch(/нет цены/);
+    const sub = quote.lines.find((line) => line.name === "Субподряд");
+    expect(sub?.origin).toBe("subcontract");
+    expect(sub?.amount).toBe(342228 * 12);
+    expect(quote.lines.some((line) => /Бригада ·|Возврат/.test(line.name))).toBe(false);
+
+    const bought = purchaseMaterials({
+      positions: [
+        { id: "pl", code: "ПР", name: "Прейскурант на продукцию", unit: "тн", quantity: 10, rate: 1, resourceKind: "material" },
+        { id: "back", code: "М", name: "Возврат: Щебень", unit: "м3", quantity: 3, rate: 1, resourceKind: "material" },
+        { id: "mat", code: "ФССЦ", name: "Краска масляная", unit: "кг", quantity: 25, rate: 0, resourceKind: "material" },
+      ],
+    });
+    expect(bought.map((row) => row.name)).toEqual(["Краска масляная"]);
+  });
+
+  it("builds a phase schedule with a crew resource and a date from the start", () => {
+    const stages = packageLooseWorks({
+      anchor: "2026-12-04",
+      weekendDays: [],
+      shiftsPerDay: 2,
+      hoursPerShift: 11,
+      positions: [
+        { id: "w1", code: "ФЕР", name: "Планировка площадки", unit: "м2", quantity: 100, rate: 0, isWorkItem: true, laborHours: 220 },
+        { id: "c1", code: "БР", name: "Машинист бульдозера", unit: "чел", quantity: 2, rate: 0, resourceKind: "labor", sourceWorkName: "Планировка площадки" },
+        { id: "e1", code: "МШ", name: "Бульдозер", unit: "маш", quantity: 1, rate: 3000, resourceKind: "equipment", sourceWorkName: "Планировка площадки" },
+        { id: "w2", code: "ФЕР", name: "Окраска фасада", unit: "м2", quantity: 10, rate: 0, isWorkItem: true },
+        { id: "stub", code: "X", name: "Указать транспорт · Планировка", unit: "ед", quantity: 1, rate: 0, resourceKind: "bus", sourceWorkName: "Планировка площадки" },
+      ],
+    });
+    expect(stages.map((stage) => stage.name)).toEqual(["Земляные работы", "Покрытия и отделка"]);
+    expect(stages.some((stage) => /Бригада ·|Указать транспорт/.test(stage.name))).toBe(false);
+    const earth = stages[0]!;
+    expect(earth.durationDays).toBe(Math.ceil(220 / (2 * 11 * 2)));
+    expect(earth.start).toBe("2026-12-04");
+    expect(earth.end > earth.start).toBe(true);
+    expect(earth.resources?.some((resource) => resource.name === "Машинист бульдозера" && resource.kind === "labor")).toBe(true);
+    expect(earth.resources?.some((resource) => resource.name === "Бульдозер")).toBe(true);
+    expect(earth.resources?.some((resource) => /Указать/.test(resource.name))).toBe(false);
+    expect(stages[1]?.dependsOn).toBe(earth.id);
+    expect(stages[1]?.durationBasis).toBe("unconfirmed");
+  });
+
+  it("keeps a normative schedule unpackaged and builds cash from the graph, the contract and the fact", () => {
+    const normative: GprStage[] = [{
+      id: "s",
+      name: "Бурение скважин",
+      start: "2026-12-01",
+      end: "2026-12-20",
+      sequence: 1,
+      durationBasis: "output_shift",
+      durationDays: 10,
+      benchmarkSource: "Нормативные часы сметы",
+    }];
+    expect(isNormativeSchedule(normative)).toBe(true);
+    expect(isNormativeSchedule([{ durationBasis: "unconfirmed" }])).toBe(false);
+
+    const payments = planCashEvents({
+      stages: [{
+        id: "earth",
+        name: "Земляные работы",
+        start: "2026-12-04",
+        planVolume: 100,
+        resources: [
+          { id: "eq", kind: "equipment", name: "Бульдозер", quantity: 5, unit: "маш.-ч", rate: 3000 },
+          { id: "pl", kind: "material", name: "Прейскурант на продукцию", quantity: 10, unit: "тн", rate: 100 },
+        ],
+      }],
+      contractText: "Оплата: аванс 30% от цены договора.",
+      quoteTotal: 10000,
+      production: [{ workName: "Земляные работы", fact: 2, plan: 5 }],
+      manual: [{ id: "hand", type: "spisanie", title: "Корректировка", amount: 100, date: "2026-12-06", week: 1, month: 12, origin: "manual" }],
+    });
+    expect(payments.find((row) => row.title.startsWith("Расход: Бульдозер"))).toMatchObject({ amount: 9000, date: "2026-12-04", origin: "gpr" });
+    expect(payments.some((row) => /Прейскурант/.test(row.title))).toBe(false);
+    expect(payments.find((row) => row.origin === "contract")).toMatchObject({ type: "avans", amount: 3000 });
+    expect(payments.find((row) => row.origin === "production")).toMatchObject({ title: "Факт: Земляные работы", amount: 6000 });
+    expect(payments.find((row) => row.id === "hand")?.amount).toBe(100);
+
+    const withDays = planCashEvents({
+      stages: [{ id: "a", name: "Работы", start: "2026-12-04", laborHours: 10, resources: [] }],
+      personHourRate: 100,
+      contractText: "Подрядчику выплачивается аванс в течение 10 дней в размере 20%.",
+      quoteTotal: 1000,
+    });
+    expect(withDays.find((row) => row.origin === "contract")).toMatchObject({ amount: 200 });
+    expect(withDays.find((row) => row.title === "Расход: Труд")).toMatchObject({ amount: 1000, origin: "gpr" });
+
+    const vatAfter = planCashEvents({
+      stages: [{ id: "a", name: "Работы", start: "2026-12-04" }],
+      contractText: "Аванс выплачивается после акта. НДС 20%. Неустойка 0,1% за день.",
+      quoteTotal: 1000,
+    });
+    expect(vatAfter.some((row) => row.origin === "contract")).toBe(false);
+    const advanceBeforeVat = planCashEvents({
+      stages: [{ id: "a", name: "Работы", start: "2026-12-04" }],
+      contractText: "НДС 20%. Оплата: аванс 30% от цены. Удержание 5%.",
+      quoteTotal: 1000,
+    });
+    expect(advanceBeforeVat.find((row) => row.origin === "contract")).toMatchObject({ amount: 300 });
+    const daysThenPercent = planCashEvents({
+      stages: [{ id: "a", name: "Работы", start: "2026-12-04" }],
+      contractText: "Подрядчику перечисляется аванс в течение 10 дней 30%.",
+      quoteTotal: 1000,
+    });
+    expect(daysThenPercent.find((row) => row.origin === "contract")).toMatchObject({ amount: 300 });
+    const unclear = planCashEvents({
+      stages: [{ id: "a", name: "Работы", start: "2026-12-04" }],
+      contractText: "Аванс по графику, индекс 15%. Пеня 0,1% за день.",
+      quoteTotal: 1000,
+    });
+    expect(unclear.some((row) => row.origin === "contract")).toBe(false);
+  });
+
+  it("does not price the same labor hours twice and keeps a second purchase of the same material", () => {
+    const quote = buildWorkQuote([
+      { id: "w", code: "ФЕР", name: "Планировка площадки", unit: "м2", quantity: 10, rate: 0, isWorkItem: true, laborHours: 80, sourceWorkName: "Планировка площадки" },
+      { id: "h", code: "ЗТ", name: "Затраты труда рабочих", unit: "чел.-ч", quantity: 80, rate: 0, laborHours: 80, resourceKind: "labor", sourceWorkName: "Планировка площадки" },
+    ], { personHourRate: 10 });
+    expect(quote.lines[0]?.amount).toBe(800);
+
+    const bought = purchaseMaterials({
+      stages: [{ name: "Земляные работы", start: "2026-12-04", resources: [{ id: "r1", sourceKey: "paint-a", kind: "material", name: "Краска", unit: "кг", quantity: 40 }] }],
+      positions: [
+        { id: "paint-a", code: "М", name: "Краска", unit: "кг", quantity: 40, rate: 0, resourceKind: "material" },
+        { id: "paint-b", code: "М", name: "Краска", unit: "кг", quantity: 15, rate: 0, resourceKind: "material", sourceWorkName: "Отделка" },
+      ],
+    });
+    expect(bought.find((row) => row.name === "Краска")?.quantity).toBe(55);
+
+    const merged = purchaseMaterials({
+      stages: [{ name: "Отделка", start: "2026-12-10", resources: [{ id: "r", sourceKey: "paint-a", kind: "material", name: "Краска", unit: "кг", quantity: 55 }] }],
+      positions: [
+        { id: "paint-a", code: "М", name: "Краска", unit: "кг", quantity: 40, rate: 0, resourceKind: "material" },
+        { id: "paint-b", code: "М", name: "Краска", unit: "кг", quantity: 15, rate: 0, resourceKind: "material" },
+      ],
+    });
+    expect(merged.find((row) => row.name === "Краска")?.quantity).toBe(55);
+
+    const copied = purchaseMaterials({
+      stages: [{ name: "Отделка", start: "2026-12-10", resources: [{ id: "r", kind: "material", name: "Краска", unit: "кг", quantity: 40 }] }],
+      positions: [{ id: "paint-a", code: "М", name: "Краска", unit: "кг", quantity: 40, rate: 0, resourceKind: "material" }],
+    });
+    expect(copied.find((row) => row.name === "Краска")?.quantity).toBe(40);
+
+    const folded = mergeStageResources([
+      { id: "r1", sourceKey: "paint-a", kind: "material", name: "Краска", unit: "кг", quantity: 40 },
+      { id: "r2", sourceKey: "paint-b", kind: "material", name: "Краска", unit: "кг", quantity: 15 },
+    ]);
+    expect(folded[0]?.sourceKeys).toEqual(["paint-a", "paint-b"]);
+    const withOtherWork = purchaseMaterials({
+      stages: [{ name: "Отделка", start: "2026-12-10", resources: folded }],
+      positions: [
+        { id: "paint-a", code: "М", name: "Краска", unit: "кг", quantity: 40, rate: 0, resourceKind: "material" },
+        { id: "paint-b", code: "М", name: "Краска", unit: "кг", quantity: 15, rate: 0, resourceKind: "material" },
+        { id: "paint-c", code: "М", name: "Краска", unit: "кг", quantity: 7, rate: 0, resourceKind: "material", sourceWorkName: "Другая работа" },
+      ],
+    });
+    expect(withOtherWork.find((row) => row.name === "Краска")?.quantity).toBe(62);
+  });
+});

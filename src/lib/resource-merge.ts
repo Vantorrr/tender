@@ -228,12 +228,17 @@ export function mergeStageResources(resources: GprStageResource[]): GprStageReso
     if (Math.abs(quantity) < 1e-9) continue;
     const baseName = list[0].name.replace(/^возврат:\s*/iu, "").trim();
     const rates = [...new Set(list.map((resource) => resource.rate).filter((rate): rate is number => rate != null))];
+    const sourceKeys = [...new Set(list.flatMap((resource) => [
+      ...(resource.sourceKey ? [resource.sourceKey] : []),
+      ...(resource.sourceKeys ?? []),
+    ]))];
     merged.push({
       ...list[0],
       name: quantity < 0 ? `Возврат: ${baseName}` : baseName,
       unit: laborDisplayUnit(list[0].kind, list[0].unit),
       quantity: Math.abs(quantity),
       rate: rates.length === 1 ? rates[0] : list[0].rate,
+      ...(sourceKeys.length ? { sourceKey: sourceKeys[0], sourceKeys } : {}),
     });
   }
   return merged;

@@ -20,7 +20,7 @@ import { createStageEditor } from "@/lib/gpr-stage-editor";
 import { GprResourceTree } from "@/components/gpr-resource-tree";
 import { collectCalendarWarnings } from "@/lib/calendar-availability";
 import { bucketsFromPositions, missingRatesInBucket } from "@/lib/cost-engine";
-import { formatMoney } from "@/lib/format";
+import { formatDate, formatMoney } from "@/lib/format";
 import { linkedWorkRows } from "@/lib/gpr-linked-rows";
 import { gprStageLabel } from "@/lib/gpr-stage-label";
 import { visibleProcurementNumber } from "@/lib/pipeline";
@@ -33,6 +33,7 @@ import { userHasSection } from "@/lib/acl";
 import { canOpenCabinetPath } from "@/components/cabinet/nav";
 import { inclusiveDays, incompleteTotalText, shownCategoryAmount, stageDateEdit } from "@/lib/wave23";
 import { DateInputRu } from "@/components/date-input-ru";
+import { purchaseMaterials } from "@/lib/work-core";
 
 type MaterialsPreview = {
   file: File;
@@ -44,6 +45,42 @@ type MaterialsPreview = {
   }>;
   stages: Array<{ id: string; name: string }>;
 };
+
+function PurchaseList({ stages, positions }: { stages: GprStage[]; positions: CalcPosition[] }) {
+  const rows = purchaseMaterials({ stages, positions });
+  return (
+    <div className="mt-4" data-testid="gpr-purchase-materials">
+      <h3 className="mb-2 text-sm font-semibold">Материалы к закупке</h3>
+      <p className="mb-2 text-xs text-[var(--tk-muted)]">Прейскурант услуг и возвратные материалы сюда не входят.</p>
+      {rows.length === 0 ? (
+        <p className="text-sm text-[var(--tk-muted)]">Нет материалов к закупке.</p>
+      ) : (
+        <table className="w-full text-left text-sm">
+          <thead className="text-xs text-[var(--tk-muted)]">
+            <tr>
+              <th className="py-1 pr-2">Наименование</th>
+              <th className="py-1 pr-2">Ед.</th>
+              <th className="py-1 pr-2 text-right">Количество</th>
+              <th className="py-1 pr-2">К дате</th>
+              <th className="py-1">Работа</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={`${row.name}|${row.unit}`} className="border-t border-[var(--tk-line)]">
+                <td className="py-1 pr-2">{row.name}</td>
+                <td className="py-1 pr-2">{row.unit}</td>
+                <td className="py-1 pr-2 text-right">{row.quantity}</td>
+                <td className="py-1 pr-2">{row.needBy ? formatDate(row.needBy) : "дата не назначена"}</td>
+                <td className="py-1">{row.stageName || "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
 
 export default function GprDetailPage() {
   const params = useParams<{ id: string }>();
@@ -311,7 +348,7 @@ export default function GprDetailPage() {
                     method: "PATCH",
                     body: JSON.stringify({ id: schedule.id, action: "recalculateSchedule" }),
                   }).then(() => refresh())
-                    .then(() => toast.success("ГПР пересчитан. Деньги расчёта не менялись"))
+                    .then(() => toast.success("ГПР пересчитан. Себестоимость не менялась, план расходов обновлён по графику"))
                     .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Не удалось пересчитать ГПР"));
                 }}
               >
@@ -718,6 +755,7 @@ export default function GprDetailPage() {
           onPatchResource={patchResource}
           onPatchPosition={patchPosition}
         />
+        <PurchaseList stages={schedule.stages} positions={calc?.positions ?? []} />
       </div>
 
       <div className="space-y-3">

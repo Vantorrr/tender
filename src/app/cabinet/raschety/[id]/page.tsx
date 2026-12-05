@@ -38,6 +38,7 @@ import { bucketsFromPositions, classifyDirectCostBucket } from "@/lib/cost-engin
 import { parseDecimalRu } from "@/lib/decimal-ru";
 import { groupCalculationResources, patchMergedPositions, patchMergedResources, positionsAfterDisplayedRateEdit } from "@/lib/resource-merge";
 import { calculationBreakdownRows } from "@/lib/calculation-breakdown";
+import { COST_ORIGIN_LABEL } from "@/lib/work-core";
 import { formatMoney, formatNumber, plainPositionName, quantityPresentation, splitSignedQuantity, visiblePositionCode } from "@/lib/format";
 import { visibleProcurementNumber } from "@/lib/pipeline";
 import { rowDeleteConfirmed } from "@/lib/row-delete";
@@ -1298,6 +1299,38 @@ export default function RaschetDetailPage() {
 
       {calc.kind !== "customer_original" ? (
         <div className="mb-6 grid gap-3">
+          {calc.workQuote ? (
+            <section className="rounded-xl border border-[var(--tk-line)] bg-white/80 p-4" data-testid="work-quote">
+              <h2 className="text-sm font-semibold">Расчёт работ</h2>
+              <p className="mt-1 text-sm text-[var(--tk-muted)]">{calc.workQuote.note} Это не официальная себестоимость и не копия ставки заказчика.</p>
+              {calc.workQuote.lines.length ? (
+                <Table className="mt-3" data-testid="work-quote-table">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Работа</TableHead>
+                      <TableHead>Ед.</TableHead>
+                      <TableHead className="text-right">Количество</TableHead>
+                      <TableHead className="text-right">Цена</TableHead>
+                      <TableHead className="text-right">Сумма</TableHead>
+                      <TableHead>Источник</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {calc.workQuote.lines.map((line) => (
+                      <TableRow key={line.id}>
+                        <TableCell>{line.name}</TableCell>
+                        <TableCell>{line.unit}</TableCell>
+                        <TableCell className="text-right">{line.quantity}</TableCell>
+                        <TableCell className="text-right">{line.rate == null ? "нет цены" : formatMoney(line.rate)}</TableCell>
+                        <TableCell className="text-right">{line.amount == null ? "нет цены" : formatMoney(line.amount)}</TableCell>
+                        <TableCell>{COST_ORIGIN_LABEL[line.origin]}{line.note ? ` · ${line.note}` : ""}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              ) : null}
+            </section>
+          ) : null}
           <section className="rounded-xl border border-[var(--tk-line)] bg-white/80 p-4" data-testid="customer-original-block">
             <h2 className="text-sm font-semibold">Смета заказчика (оригинал, ориентир цены / НМЦК)</h2>
             <p className="mt-1 text-sm text-[var(--tk-muted)]">

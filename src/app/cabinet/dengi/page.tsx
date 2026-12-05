@@ -271,6 +271,11 @@ export default function DengiPage() {
                           value={p.title}
                           onChange={(e) => patchPayment(p.id, { title: e.target.value })}
                         />
+                        {p.origin && p.origin !== "manual" ? (
+                          <div className="mt-1 text-xs text-[var(--tk-muted)]">
+                            {p.origin === "gpr" ? "план из ГПР" : p.origin === "contract" ? "условие договора" : "факт с площадки"}
+                          </div>
+                        ) : null}
                       </TableCell>
                       <TableCell className="min-w-40">
                         <DateInputRu
@@ -314,6 +319,11 @@ export default function DengiPage() {
                 </TableBody>
               </Table>
             </div>
+          ) : null}
+          {plan ? (
+            <p className="mt-3 text-xs text-[var(--tk-muted)]" data-testid="money-manual-hint">
+              Расходы собираются из ГПР, поступления — из аванса в договоре, факт — из объёмов на площадке. Ручная строка ниже остаётся корректировкой.
+            </p>
           ) : null}
           {plan ? (
             <div className="mt-4 flex flex-wrap items-end gap-2">
